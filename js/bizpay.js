@@ -13,10 +13,10 @@
     const SOL = CFG.solana || {};
     const COINS = window.VYROCoins;
     const T = window.VYROTransfer;
-    const BIZ_FEE_BPS = 100;            // 1%, paid by the business out of the payment
+    const BIZ_FEE_BPS = 200;            // 2%, paid by the business out of the payment (must match js/transfer.js and the payments worker)
     const $ = function (id) { return document.getElementById(id); };
 
-    let conn = null, pending = null, stream = null, timer = null, busy = false, jsqrLoading = null;
+    let curReq = null, conn = null, pending = null, stream = null, timer = null, busy = false, jsqrLoading = null;
 
     function getConn() {
         if (!window.solanaWeb3) throw new Error("Solana library failed to load. Check your connection and reload.");
@@ -122,7 +122,7 @@
             const built = await build(r.d, wallet.address);
             pending = { d: r.d, wallet: wallet, built: built, at: Date.now() };
             const dec = r.d.dec, coin = r.d.coin;
-            $("bizpay-biz").textContent = r.d.biz;
+            $("bizpay-biz").textContent = r.d.biz + (curReq ? "  \u2713 VERIFIED BUSINESS" : "");
             $("bizpay-inv").textContent = r.d.inv || "-";
             $("bizpay-amount").textContent = T.formatUnits(r.d.units, dec) + " " + coin + (r.d.usd != null ? "  (about $" + (r.d.usd / 100).toFixed(2) + ")" : "");
             $("bizpay-to").textContent = short(r.d.to);
@@ -166,6 +166,7 @@
             try { id = (await window.VYROSponsor.send(result.signedRaw, "biz")).signature; }
             catch (e) { console.error("VYQIL biz send error:", e); throw userError(e.message || "Vyqil could not send this payment. No funds were moved."); }
             saveRecord(d, id, sender);
+            reportRequest(id);
             stage("Confirming...");
             const final = await waitForConfirmation(id, built.lastValidBlockHeight);
             const dec = d.dec;
@@ -281,6 +282,41 @@
         }, 350);
     }
 
+    // ---------- payment requests from VyqilPay merchants (link or QR with ?pay=ID) ----------
+    function merchantBase() { return String(CFG.merchantUrl || "https://vyqil-merchant.dusterman225.workers.dev").replace(/\/+$/, ""); }
+    // The link holds only a random ID. Amount, business and wallet come from the merchant service, then pass through the same
+    // checks as a scanned code (parseCode) and the same wallet approval as always.
+    async function payRequest(id) {
+        id = String(id || "").replace(/[^a-f0-9]/gi, "").slice(0, 40);
+        if (!id) return;
+        open(); say("bizpay-scan-msg", "Loading payment request...", false);
+        let r;
+        try { const res = await fetch(merchantBase() + "/m/r?id=" + id); r = await res.json(); if (!res.ok || !r.ok) throw new Error(r.detail || "This payment request was not found."); }
+        catch (e) { say("bizpay-scan-msg", (e && e.message) || "Could not load this payment request.", true); return; }
+        const q = r.request;
+        if (q.status !== "open") { say("bizpay-scan-msg", q.paid || q.status === "confirmed" || q.status === "finalized" ? "This request has already been paid." : q.status === "expired" || Date.now() > q.expiresAt ? "This payment request has expired. Ask the business for a new one." : "This payment request is no longer open (" + q.status + ").", true); return; }
+        if (Date.now() > q.expiresAt) { say("bizpay-scan-msg", "This payment request has expired. Ask the business for a new one.", true); return; }
+        curReq = id;
+        const text = "vyro://pay?v=1&net=mainnet&coin=USDC&to=" + encodeURIComponent(q.wallet) + "&ref=" + encodeURIComponent(q.ref) + "&amt=" + encodeURIComponent(q.units) +
+            "&dec=6&mint=" + encodeURIComponent(SOL.usdcMint) + "&usd=" + encodeURIComponent(q.usdCents) + "&inv=" + encodeURIComponent(q.invoice || "") + "&biz=" + encodeURIComponent(q.businessName || "Business");
+        await handleText(text);
+    }
+    // Tells the merchant service which transaction was sent. It is only a hint: the service checks the chain itself before anything is marked paid.
+    function reportRequest(signature) {
+        if (!curReq) return;
+        const id = curReq; curReq = null;
+        try { fetch(merchantBase() + "/m/r/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id, signature: signature }) }).catch(function () { /* the merchant service also finds the payment by its reference */ }); } catch (e) { /* optional */ }
+    }
+    function checkLink() {
+        let id = null;
+        try { const u = new URL(location.href); id = u.searchParams.get("pay"); if (id) { u.searchParams.delete("pay"); history.replaceState(null, "", u.pathname + (u.search || "") + u.hash); } } catch (e) { /* ignore */ }
+        if (!id) { try { id = sessionStorage.getItem("vyro:payreq"); } catch (e) { /* ignore */ } } else { try { sessionStorage.setItem("vyro:payreq", id); } catch (e) { /* ignore */ } }
+        if (!id) return;
+        // wait until the person is signed in (the home screen is up), then open the request
+        const go = function () { try { sessionStorage.removeItem("vyro:payreq"); } catch (e) { /* ignore */ } setTimeout(function () { payRequest(id); }, 500); };
+        if (typeof firebaseAuth !== "undefined" && firebaseAuth.onAuthStateChanged) { let done = false; firebaseAuth.onAuthStateChanged(function (u) { if (u && !done) { done = true; go(); } }); }
+    }
+
     // ---------- wiring ----------
     function open() {
         pending = null; $("bizpay-paste").value = ""; say("bizpay-scan-msg", "", false);
@@ -295,8 +331,9 @@
         const cam = $("bizpay-cam-btn"); if (cam) cam.addEventListener("click", startScan);
         const use = $("bizpay-paste-btn"); if (use) use.addEventListener("click", function () { handleText($("bizpay-paste").value); });
         const payBtn = $("bizpay-pay-btn"); if (payBtn) payBtn.addEventListener("click", pay);
+        checkLink();
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 
-    window.VYROBizPay = { version: "2026-10-23-r1", parseCode: parseCode, split: split, open: open };
+    window.VYROBizPay = { version: "2026-12-05-r1", parseCode: parseCode, split: split, open: open, payRequest: payRequest };
 })();

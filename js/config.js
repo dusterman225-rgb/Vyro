@@ -8,6 +8,9 @@
 window.VYRO_CONFIG = Object.freeze({
     appName: "VYRO",
 
+    // VyqilPay merchant service (payment requests, business QR, webhooks). Deploy js/merchant-worker.js as its own Cloudflare Worker, then put its address here.
+    merchantUrl: "https://vyqil-merchant.dusterman225.workers.dev",
+
     network: "solana",
     asset: "USDC",
 
