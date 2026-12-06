@@ -48,11 +48,33 @@ code{background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-bre
   function beep() { try { var c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); o.connect(g); g.connect(c.destination); o.frequency.value = 880; g.gain.value = .15; o.start(); setTimeout(function () { o.frequency.value = 1320; }, 140); setTimeout(function () { o.stop(); c.close(); }, 320); } catch (e) { /* optional */ } }
 
   // ---------------- sign in ----------------
+  function signUp() {
+    app.textContent = ''; var c = mk('div', 'c'); c.appendChild(mk('h2', '', 'Business sign up'));
+    c.appendChild(mk('div', 'm', 'Create a VyqilPay account for your business. Next you add your business name, your .biz username and your wallet. VyqilPay never holds your money or your keys.'));
+    var em = field(c, 'BUSINESS EMAIL', mk('input')), pw = field(c, 'PASSWORD (at least 8 characters)', mk('input')), p2 = field(c, 'CONFIRM PASSWORD', mk('input')), er = mk('div', 'err'); em.type = 'email'; em.autocomplete = 'email'; pw.type = p2.type = 'password'; pw.autocomplete = p2.autocomplete = 'new-password';
+    function agree(href, text) { var l = mk('label', 'm'); l.style.cssText = 'display:flex;gap:10px;align-items:flex-start;margin:12px 0;cursor:pointer;color:inherit'; var i = mk('input'); i.type = 'checkbox'; i.style.cssText = 'width:20px;height:20px;flex:none;margin-top:2px'; l.appendChild(i); var sp = mk('span'); sp.appendChild(document.createTextNode('I have read and agree to the ')); var a = mk('a', '', text); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.style.color = 'var(--blue)'; sp.appendChild(a); sp.appendChild(document.createTextNode('.')); l.appendChild(sp); c.appendChild(l); return i; }
+    var a1 = agree('legal.html#terms', 'Terms of Service'), a2 = agree('legal.html#risks', 'Crypto Risk Disclosure');
+    c.appendChild(btn('CREATE BUSINESS ACCOUNT', function (b) {
+      er.textContent = '';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em.value.trim())) { er.textContent = 'Enter a valid email.'; return; } if (pw.value.length < 8) { er.textContent = 'Password must be at least 8 characters.'; return; } if (pw.value !== p2.value) { er.textContent = 'The passwords do not match.'; return; } if (!a1.checked || !a2.checked) { er.textContent = 'Please tick both boxes to continue.'; return; }
+      b.disabled = true;
+      auth.createUserWithEmailAndPassword(em.value.trim().toLowerCase(), pw.value).then(function (r) { return r.user.sendEmailVerification(); }).catch(function (e) { b.disabled = false; er.textContent = e && e.code === 'auth/email-already-in-use' ? 'That email already has an account. Use "Sign in" instead.' : e && e.code === 'auth/weak-password' ? 'Choose a stronger password.' : 'Could not create the account. Please try again.'; });
+    }, 'big')); c.appendChild(er);
+    c.appendChild(btn('I ALREADY HAVE AN ACCOUNT', signIn, 'g')); app.appendChild(c);
+  }
+  function verifyWait(u) {
+    app.textContent = ''; var c = mk('div', 'c'); c.appendChild(mk('h2', '', 'Verify your email'));
+    c.appendChild(mk('div', 'm', 'We sent a link to ' + u.email + '. Open it, then come back and tap the button below. Check your spam folder if you do not see it.'));
+    var er = mk('div', 'err'); c.appendChild(btn('I VERIFIED MY EMAIL', function (b) { b.disabled = true; u.reload().then(function () { b.disabled = false; if (auth.currentUser.emailVerified) load(); else er.textContent = 'Not verified yet. Open the link in the email first.'; }); }, 'big'));
+    c.appendChild(btn('SEND THE EMAIL AGAIN', function () { u.sendEmailVerification().then(function () { er.textContent = 'Sent again.'; }).catch(function () { er.textContent = 'Please wait a minute and try again.'; }); }, 'g')); c.appendChild(btn('SIGN OUT', function () { auth.signOut(); }, 'g')); c.appendChild(er); app.appendChild(c);
+  }
+  var WANT_SIGNUP = /[?&]signup=1/.test(location.search);
   function signIn() {
     app.textContent = ''; var c = mk('div', 'c'); c.appendChild(mk('h2', '', 'Sign in'));
     c.appendChild(mk('div', 'm', 'Use your VyqilPay account (the one you use in the VyqilPay app).'));
     var em = field(c, 'EMAIL', mk('input')), pw = field(c, 'PASSWORD', mk('input')), er = mk('div', 'err'); em.type = 'email'; pw.type = 'password';
-    c.appendChild(btn('SIGN IN', function (b) { er.textContent = ''; b.disabled = true; auth.signInWithEmailAndPassword(em.value.trim(), pw.value).catch(function (e) { b.disabled = false; er.textContent = 'Could not sign in. Check your email and password.'; }); }, 'big')); c.appendChild(er); app.appendChild(c);
+    c.appendChild(btn('SIGN IN', function (b) { er.textContent = ''; b.disabled = true; auth.signInWithEmailAndPassword(em.value.trim(), pw.value).catch(function (e) { b.disabled = false; er.textContent = 'Could not sign in. Check your email and password.'; }); }, 'big')); c.appendChild(er);
+    c.appendChild(btn('NEW BUSINESS? SIGN UP', signUp, 'g')); app.appendChild(c);
   }
   // ---------------- setup ----------------
   function setup() {
@@ -164,7 +186,7 @@ code{background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-bre
     api('/m/me').then(function (j) { M = j.merchant; KEYS = j.keys || []; if (!M || !M.verified) setup(); else main(); }).catch(function (e) { app.textContent = ''; app.appendChild(mk('div', 'c err', e.message)); });
   }
   var s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
-  s.onload = function () { auth.onAuthStateChanged(function (u) { if (!u) signIn(); else if (!u.emailVerified) { app.textContent = ''; app.appendChild(mk('div', 'c', 'Please verify your email first (open the link we emailed you), then reload.')); } else load(); }); };
+  s.onload = function () { auth.onAuthStateChanged(function (u) { if (!u) { if (WANT_SIGNUP) signUp(); else signIn(); } else if (!u.emailVerified) verifyWait(u); else load(); }); };
   document.head.appendChild(s);
 })();
 </script></body></html>
