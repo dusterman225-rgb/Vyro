@@ -614,7 +614,26 @@
         ]);
         const byId = {};
         results.forEach(function (snap) { snap.docs.forEach(function (d) { byId[d.id] = Object.assign({ id: d.id }, d.data()); }); });
-        return Object.keys(byId).map(function (id) {
+        // Business requests sent to this username (kept apart from person-to-person requests).
+        let invites = [];
+        let bizError = "";
+        try {
+            const snap = await firebaseDB.collection("bizInvites").where("toUid", "==", me.uid).limit(50).get();
+            invites = snap.docs.map(function (d) { return Object.assign({ id: d.id, kind: "biz" }, d.data()); });
+            const base = String((window.VYRO_CONFIG || {}).merchantUrl || "").replace(/\/+$/, "");
+            await Promise.all(invites.map(async function (r) {
+                if (r.status !== "Pending" || !base) return;
+                try {
+                    const j = await (await fetch(base + "/m/r?id=" + encodeURIComponent(r.requestId))).json();
+                    const q = j && j.request; if (!q) return;
+                    if (q.paid) r.status = "Paid"; else if (q.status === "cancelled") r.status = "Cancelled"; else if (q.status === "expired" || Date.now() > q.expiresAt) r.status = "Expired";
+                } catch (e) { /* leave Pending */ }
+            }));
+        } catch (e) { console.warn("VYQIL: could not load business requests", e); bizError = (e && (e.code || e.message)) || "unknown"; }
+        invites.forEach(function (r) {
+            byId["biz_" + r.id] = Object.assign({}, r, { fromUsername: r.fromHandle, businessName: r.fromName, amount: "", asset: "USDC" });
+        });
+        const out = Object.keys(byId).map(function (id) {
             const r = byId[id];
             const incoming = r.toUid === me.uid;
             return Object.assign({}, r, {
@@ -623,6 +642,9 @@
                 time: millis(r.createdAt)
             });
         }).sort(function (a, b) { return b.time - a.time; });
+        out.bizError = bizError;
+        window.__bizInviteError = bizError;
+        return out;
     }
 
     // Lightweight: recent payments sent TO me that carry a message (for the home "New Transaction with Message" button).
@@ -647,6 +669,11 @@
     async function respondToRequest(id, status) {
         try { await requestsCol().doc(id).update({ status: status }); }
         catch (e) { console.error("VYQIL request update error:", e); throw userError("Could not update the request. Please try again."); }
+    }
+
+    async function respondToInvite(id, status) {
+        try { await firebaseDB.collection("bizInvites").doc(id).update({ status: status }); }
+        catch (e) { console.error("VYQIL invite update error:", e); throw userError("Could not update the request. Please try again."); }
     }
 
     function markRequestPaid(id, signature) {
@@ -707,6 +734,6 @@
         setPendingPayment, getPendingPayment, clearPendingPayment,
         validatePayment, validateWallet, resolveRecipient,
         quote, submit, loadHistory, getBalances, explorerUrl,
-        searchUsernames, createRequest, loadRequests, loadMessages, respondToRequest
+        searchUsernames, createRequest, loadRequests, respondToInvite, loadMessages, respondToRequest
     };
 })();
