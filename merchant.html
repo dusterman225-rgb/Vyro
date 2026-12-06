@@ -39,10 +39,13 @@ code{background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-bre
   function btn(l, fn, c) { var b = mk('button', c || '', l); b.type = 'button'; b.onclick = function () { fn(b); }; return b; }
   function field(box, label, input) { box.appendChild(mk('label', '', label)); box.appendChild(input); return input; }
   function usd(u) { return '$' + (Number(u) / 1e6).toFixed(2); }
-  function api(path, body, raw) {
-    return auth.currentUser.getIdToken().then(function (t) {
+  function api(path, body, raw, fresh) {
+    return auth.currentUser.getIdToken(!!fresh).then(function (t) {
       return fetch(BASE + path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    }).then(function (r) { if (raw && r.ok) return r.blob(); return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || j.error || 'Something went wrong.'); return j; }); });
+    }).then(function (r) { if (raw && r.ok) return r.blob(); return r.json().then(function (j) {
+      // A token made before the email was verified still says "not verified". Get a new one and try once more.
+      if (!r.ok && j.error === 'verify-email' && !fresh) return auth.currentUser.reload().then(function () { return api(path, body, raw, true); });
+      if (!r.ok) throw new Error(j.detail || j.error || 'Something went wrong.'); return j; }); });
   }
   function qrSvg(text) { var q = qrcode(0, 'M'); q.addData(text); q.make(); var d = mk('div', 'qr'); d.innerHTML = q.createSvgTag({ cellSize: 6, margin: 0, scalable: true }); return d; }
   function beep() { try { var c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); o.connect(g); g.connect(c.destination); o.frequency.value = 880; g.gain.value = .15; o.start(); setTimeout(function () { o.frequency.value = 1320; }, 140); setTimeout(function () { o.stop(); c.close(); }, 320); } catch (e) { /* optional */ } }
@@ -65,7 +68,7 @@ code{background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-bre
   function verifyWait(u) {
     app.textContent = ''; var c = mk('div', 'c'); c.appendChild(mk('h2', '', 'Verify your email'));
     c.appendChild(mk('div', 'm', 'We sent a link to ' + u.email + '. Open it, then come back and tap the button below. Check your spam folder if you do not see it.'));
-    var er = mk('div', 'err'); c.appendChild(btn('I VERIFIED MY EMAIL', function (b) { b.disabled = true; u.reload().then(function () { b.disabled = false; if (auth.currentUser.emailVerified) load(); else er.textContent = 'Not verified yet. Open the link in the email first.'; }); }, 'big'));
+    var er = mk('div', 'err'); c.appendChild(btn('I VERIFIED MY EMAIL', function (b) { b.disabled = true; u.reload().then(function () { b.disabled = false; if (auth.currentUser.emailVerified) auth.currentUser.getIdToken(true).then(load); else er.textContent = 'Not verified yet. Open the link in the email first.'; }); }, 'big'));
     c.appendChild(btn('SEND THE EMAIL AGAIN', function () { u.sendEmailVerification().then(function () { er.textContent = 'Sent again.'; }).catch(function () { er.textContent = 'Please wait a minute and try again.'; }); }, 'g')); c.appendChild(btn('SIGN OUT', function () { auth.signOut(); }, 'g')); c.appendChild(er); app.appendChild(c);
   }
   var WANT_SIGNUP = /[?&]signup=1/.test(location.search);
