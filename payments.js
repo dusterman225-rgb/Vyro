@@ -643,6 +643,7 @@
             });
         }).sort(function (a, b) { return b.time - a.time; });
         out.bizError = bizError;
+        window.__bizInviteError = bizError;
         return out;
     }
 

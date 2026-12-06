@@ -1352,7 +1352,7 @@ async function refreshRequestsBadge() {
                 note = document.createElement("button");
                 note.type = "button"; note.id = "biz-request-notice";
                 note.style.cssText = "display:block;width:calc(100% - 32px);margin:10px 16px;padding:14px 16px;border-radius:14px;border:2px solid #4b9cd3;background:rgba(75,156,211,.18);color:inherit;font:700 .95rem system-ui,Arial,sans-serif;text-align:left;cursor:pointer;box-shadow:0 0 12px rgba(75,156,211,.6)";
-                note.addEventListener("click", openRequestsScreen);
+                note.addEventListener("click", function () { if (window.openBusinessScreen) window.openBusinessScreen(); else openRequestsScreen(); });
                 const hdr = home.querySelector(".home-header");
                 if (hdr && hdr.nextSibling) hdr.parentNode.insertBefore(note, hdr.nextSibling); else home.insertBefore(note, home.firstChild);
             }
@@ -1490,6 +1490,7 @@ async function answerInvite(r, button) {
     button.disabled = true;
     try { await VYROPayments.respondToInvite(r.id, "Declined"); } catch (error) { alert(error.userFacing ? error.message : "Could not update the request."); }
     await loadRequestsScreen();
+    if (window.refreshBusinessScreen) window.refreshBusinessScreen();
     refreshRequestsBadge();
 }
 
@@ -2310,6 +2311,41 @@ if (securityBackButton) {
         loadTransactionHistory();
         showScreen(transactionHistoryScreen);
     });
+})();
+
+// =========================================================
+// BUSINESS PAGE: set up VyqilPay for your business, requests from businesses, payments you made to businesses
+// =========================================================
+(function () {
+    const screen = document.getElementById("business-screen");
+    if (!screen) return;
+    let loadId = 0;
+    async function load() {
+        const mine = ++loadId;
+        const reqBox = document.getElementById("business-requests"), reqEmpty = document.getElementById("business-requests-empty");
+        const payBox = document.getElementById("business-payments"), payEmpty = document.getElementById("business-payments-empty");
+        let reqs = [], pays = [], failed = false;
+        try { reqs = (await VYROPayments.loadRequests()).filter(function (r) { return r.kind === "biz" && r.direction === "incoming"; }); } catch (e) { failed = true; }
+        try { pays = (await VYROPayments.loadHistory()).filter(function (t) { return t.businessPayment; }); } catch (e) { failed = true; }
+        if (mine !== loadId) return;
+        reqBox.innerHTML = ""; payBox.innerHTML = "";
+        reqs.forEach(function (r) { try { reqBox.appendChild(requestRow(r)); } catch (e) { /* skip */ } });
+        pays.forEach(function (t) { try { payBox.appendChild(buildTransactionRow(t)); } catch (e) { /* skip */ } });
+        reqEmpty.style.display = reqs.length ? "none" : "block";
+        try {
+            const dg = document.getElementById("business-diag"), u = firebaseAuth.currentUser;
+            if (dg && u) dg.textContent = "Signed in as @" + ((window.VYROWallet && VYROWallet.getUsername && VYROWallet.getUsername()) || "?") + " (account ending " + u.uid.slice(-6) + "). Business requests found: " + reqs.length + (window.__bizInviteError ? ". Error: " + window.__bizInviteError : "") + ".";
+        } catch (e) { /* diagnostic only */ }
+        payEmpty.textContent = failed ? "Could not load everything. Close this screen and open it again." : "You have not paid a business yet.";
+        payEmpty.style.display = (failed || !pays.length) ? "block" : "none";
+    }
+    window.refreshBusinessScreen = load;
+    function open() { if (typeof closeProfileMenu === "function") closeProfileMenu(); load(); showScreen(screen); }
+    window.openBusinessScreen = open;
+    const m = document.getElementById("profile-menu-business"); if (m) m.addEventListener("click", open);
+    const back = document.getElementById("business-back-btn"); if (back) back.addEventListener("click", function () { showScreen(homeScreen); });
+    const logo = document.getElementById("business-home-logo-btn"); if (logo) logo.addEventListener("click", function () { showScreen(homeScreen); });
+    const scan = document.getElementById("business-scan-btn"); if (scan) scan.addEventListener("click", function () { if (window.VYROBizPay) VYROBizPay.open(); });
 })();
 
 // =========================================================

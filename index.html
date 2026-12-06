@@ -127,6 +127,14 @@ setTimeout(function(){window.vqBootDone();},12000);
             </button>
 
             <button
+                id="profile-menu-business"
+                class="profile-menu-item"
+                type="button"
+            >
+                BUSINESS
+            </button>
+
+            <button
                 id="profile-menu-history"
                 class="profile-menu-item"
                 type="button"
@@ -755,15 +763,6 @@ setTimeout(function(){window.vqBootDone();},12000);
             type="button"
         >
             SCAN TO PAY A BUSINESS
-        </button>
-
-        <button
-            id="home-merchant-btn"
-            class="secondary-button requests-link"
-            type="button"
-            onclick="location.href='merchant.html'"
-        >
-            ACCEPT VYQILPAY AT MY BUSINESS
         </button>
 
         <button
@@ -1530,6 +1529,43 @@ setTimeout(function(){window.vqBootDone();},12000);
         </div>
         <div id="requests-outgoing" class="requests-list"></div>
         <p id="requests-outgoing-empty" class="requests-empty">You have not requested anything yet.</p>
+
+    </div>
+
+</section>
+
+
+<section id="business-screen" class="screen">
+
+    <div class="internal-header">
+        <button id="business-back-btn" class="back-button" type="button">‹</button>
+        <button id="business-home-logo-btn" class="home-logo-button" type="button">VYQIL</button>
+    </div>
+
+    <div class="send-content">
+
+        <h1>Business</h1>
+
+        <div style="margin:6px 0 18px;padding:16px;border:1px solid #4b9cd3;border-radius:16px;background:rgba(75,156,211,.10);text-align:center">
+            <div style="font-weight:700;letter-spacing:.1em;font-size:.95rem">ACCEPT VYQILPAY AT MY BUSINESS</div>
+            <div style="font-size:.82rem;opacity:.8;margin:4px 0 12px">Take USDC payments with a QR code, a link or a request to a customer.</div>
+            <div style="display:flex;gap:10px">
+                <button class="secondary-button" type="button" style="flex:1;min-height:42px;font-size:.8rem;margin:0" onclick="location.href='merchant.html?signup=1'">SIGN UP</button>
+                <button class="secondary-button" type="button" style="flex:1;min-height:42px;font-size:.8rem;margin:0" onclick="location.href='merchant.html'">SIGN IN</button>
+            </div>
+        </div>
+
+        <button id="business-scan-btn" class="secondary-button" type="button">SCAN TO PAY A BUSINESS</button>
+
+        <div class="requests-section-title">REQUESTS FROM BUSINESSES</div>
+        <div id="business-requests" class="requests-list"></div>
+        <p id="business-requests-empty" class="requests-empty">No business has asked you for payment.</p>
+
+        <p id="business-diag" class="requests-empty" style="display:block;font-size:.72rem;opacity:.7"></p>
+
+        <div class="requests-section-title">PAYMENTS TO BUSINESSES</div>
+        <div id="business-payments" class="requests-list"></div>
+        <p id="business-payments-empty" class="requests-empty">You have not paid a business yet.</p>
 
     </div>
 
