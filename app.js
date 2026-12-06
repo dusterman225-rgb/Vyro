@@ -1342,6 +1342,23 @@ async function refreshRequestsBadge() {
         badge.hidden = n === 0;
         const rb = document.getElementById("home-requests-btn");
         if (rb) rb.classList.toggle("has-pending", n > 0);
+        // A business asking to be paid gets its own notice at the top of the home screen.
+        let note = document.getElementById("biz-request-notice");
+        const bizList = list.filter(function (r) { return r.kind === "biz" && r.direction === "incoming" && r.status === "Pending"; });
+        const home = document.getElementById("home-screen");
+        if (!bizList.length) { if (note) note.remove(); }
+        else if (home) {
+            if (!note) {
+                note = document.createElement("button");
+                note.type = "button"; note.id = "biz-request-notice";
+                note.style.cssText = "display:block;width:calc(100% - 32px);margin:10px 16px;padding:14px 16px;border-radius:14px;border:2px solid #4b9cd3;background:rgba(75,156,211,.18);color:inherit;font:700 .95rem system-ui,Arial,sans-serif;text-align:left;cursor:pointer;box-shadow:0 0 12px rgba(75,156,211,.6)";
+                note.addEventListener("click", openRequestsScreen);
+                const hdr = home.querySelector(".home-header");
+                if (hdr && hdr.nextSibling) hdr.parentNode.insertBefore(note, hdr.nextSibling); else home.insertBefore(note, home.firstChild);
+            }
+            const f = bizList[0];
+            note.textContent = (f.businessName || f.counterparty) + " is requesting payment " + VYROPrice.fmtUsd(f.usdCents) + (bizList.length > 1 ? " (+" + (bizList.length - 1) + " more)" : "") + ". Tap to view.";
+        }
     } catch (error) {
         console.warn("VYQIL: could not load requests:", error);
     }
