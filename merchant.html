@@ -188,9 +188,9 @@ code{background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-bre
     c.appendChild(btn('SHOW QR + LINK', function (b) { er.textContent = ''; b.disabled = true; api('/m/request', { amount: am.value.replace(/[$,\s]/g, ''), invoice: iv.value, note: nt.value, expiresMin: 15 })
       .then(function (j) { j.request.link = SITE + 'index.html?pay=' + j.request.id; c.textContent = ''; c.appendChild(mk('h2', '', 'Charge a customer')); var bx = mk('div'); c.appendChild(bx); showReq(bx, j.request); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'big'));
     c.appendChild(mk('div', 'm', 'The customer scans the QR (or opens the link you send them), reviews the amount, and approves in their own wallet. Expires in 15 minutes.'));
-    c.appendChild(mk('h2', '', 'Or send it to a VyqilPay username'));
-    var un = field(c, 'CUSTOMER VYQILPAY USERNAME', mk('input')), am2 = field(c, 'AMOUNT (USD)', mk('input')), iv2 = field(c, 'ORDER OR INVOICE NUMBER (optional)', mk('input')), nt2 = field(c, 'NOTE (optional, customer sees it)', mk('input'));
-    un.autocapitalize = 'off'; un.placeholder = 'their username (no @)'; am2.inputMode = 'decimal'; am2.placeholder = '0.00'; var er2 = mk('div', 'err'), ok2 = mk('div', 'ok'); c.appendChild(er2); c.appendChild(ok2);
+    var hb = mk('div', '', 'Or Use a Customer\'s VyqilPay Username'); hb.style.cssText = 'font-weight:700;margin-top:18px'; c.appendChild(hb);
+    var un = field(c, 'CUSTOMER VYQILPAY USERNAME', mk('input')), am2 = am, iv2 = iv, nt2 = nt;
+    un.autocapitalize = 'off'; un.placeholder = 'their username (no @)'; var er2 = mk('div', 'err'), ok2 = mk('div', 'ok'); c.appendChild(er2); c.appendChild(ok2);
     c.appendChild(btn('SEND REQUEST TO CUSTOMER', function (b) {
       er2.textContent = ''; ok2.textContent = ''; var name = un.value.trim().toLowerCase().replace(/^@/, '');
       if (!/^[a-z0-9_]{3,20}$/.test(name)) { er2.textContent = 'Enter the customer\'s VyqilPay username (letters, numbers, underscores).'; return; }
@@ -198,7 +198,7 @@ code{background:rgba(127,127,127,.15);padding:2px 6px;border-radius:6px;word-bre
       db.collection('usernames').doc(name).get().then(function (d) { if (!d.exists || !d.data().uid) throw new Error('No VyqilPay user has the username ' + name + '. Check the spelling.'); return d.data().uid; })
         .then(function (toUid) { return api('/m/request', { amount: am2.value.replace(/[$,\s]/g, ''), invoice: iv2.value, note: nt2.value, expiresMin: 1440 }).then(function (j) { rq = j.request;
           return db.collection('bizInvites').add({ fromUid: auth.currentUser.uid, fromHandle: M.handle, fromName: M.name, toUid: toUid, toUsername: name, requestId: rq.id, usdCents: rq.usdCents != null ? rq.usdCents : Math.round(parseFloat(am2.value.replace(/[$,\s]/g, '')) * 100), note: String(nt2.value || '').slice(0, 140), invoice: String(iv2.value || '').slice(0, 30), status: 'Pending', createdAt: firebase.firestore.FieldValue.serverTimestamp() }); }); })
-        .then(function () { b.disabled = false; ok2.textContent = 'Sent to ' + name + '. It shows in their VyqilPay Requests list. You will see it as PAID under Payments when they pay. It expires in 24 hours.'; am2.value = ''; iv2.value = ''; nt2.value = ''; })
+        .then(function () { b.disabled = false; ok2.textContent = 'Sent to ' + name + '. It shows in their VyqilPay Requests list. You will see it as PAID under Payments when they pay. It expires in 24 hours.'; am2.value = ''; iv2.value = ''; nt2.value = ''; un.value = ''; })
         .catch(function (e) { b.disabled = false; er2.textContent = (e && e.message && !/permission/i.test(e.message)) ? e.message : 'Could not send. Check the username and try again.'; });
     }, 'big'));
   }
