@@ -16,7 +16,7 @@
     const BIZ_FEE_BPS = 200;            // 2%, paid by the business out of the payment (must match js/transfer.js and the payments worker)
     const $ = function (id) { return document.getElementById(id); };
 
-    let curReq = null, conn = null, pending = null, stream = null, timer = null, busy = false, jsqrLoading = null;
+    let curReq = null, curNote = "", conn = null, pending = null, stream = null, timer = null, busy = false, jsqrLoading = null;
 
     function getConn() {
         if (!window.solanaWeb3) throw new Error("Solana library failed to load. Check your connection and reload.");
@@ -110,6 +110,22 @@
     }
     function say(id, t, isErr) { const el = $(id); if (el) { el.textContent = t || ""; el.classList.toggle("bizpay-err", !!isErr); } }
 
+    // A business is paid only through a request that the business made (its QR, its link or a request sent to your username).
+    // Hand-made payment codes are refused, so no one can send money to a business wallet from here without the business asking.
+    async function routeText(text) {
+        text = String(text || "").trim();
+        if (/^https?:\/\//i.test(text)) {
+            try {
+                const u = new URL(text), id = u.searchParams.get("pay");
+                if (u.origin === location.origin && id) { stopScan(); await payRequest(id); return true; }
+                if (u.origin === location.origin && /pay\.html$/.test(u.pathname) && u.searchParams.get("m")) { location.href = u.href; return true; }
+            } catch (e) { /* fall through */ }
+            say("bizpay-scan-msg", "This is not a VyqilPay business code.", true); return false;
+        }
+        say("bizpay-scan-msg", "VyqilPay only pays a business when the business asks. Scan the business's VyqilPay QR, open its payment link, or pay a request it sent you.", true);
+        return false;
+    }
+
     async function handleText(text) {
         const r = parseCode(text);
         if (!r.ok) { say("bizpay-scan-msg", r.error, true); return false; }
@@ -175,6 +191,7 @@
                 done.textContent = "The payment failed on Solana. No " + d.coin + " was moved.";
             } else {
                 done.textContent = T.formatUnits(d.units, dec) + " " + d.coin + " paid to " + d.biz + (d.inv ? " (invoice " + d.inv + ")" : "") + ". " +
+                    (curNote ? "\u201C" + curNote + "\u201D " : "") +
                     (final === "Confirmed" ? "Confirmed on Solana. The business's invoice updates by itself." : "Submitted. It is still confirming; the business's invoice updates once it finishes.");
             }
             const link = $("bizpay-done-link");
@@ -276,7 +293,7 @@
                     const code = window.jsQR(img.data, img.width, img.height);
                     if (code && code.data) text = code.data;
                 }
-                if (text && /^vyro:\/\//i.test(text)) await handleText(text);
+                if (text && (/^vyro:\/\//i.test(text) || /^https?:\/\//i.test(text))) await routeText(text);
             } catch (e) { /* keep scanning */ }
             working = false;
         }, 350);
@@ -296,7 +313,7 @@
         const q = r.request;
         if (q.status !== "open") { say("bizpay-scan-msg", q.paid || q.status === "confirmed" || q.status === "finalized" ? "This request has already been paid." : q.status === "expired" || Date.now() > q.expiresAt ? "This payment request has expired. Ask the business for a new one." : "This payment request is no longer open (" + q.status + ").", true); return; }
         if (Date.now() > q.expiresAt) { say("bizpay-scan-msg", "This payment request has expired. Ask the business for a new one.", true); return; }
-        curReq = id;
+        curReq = id; curNote = String(q.note || "").slice(0, 140);
         const text = "vyro://pay?v=1&net=mainnet&coin=USDC&to=" + encodeURIComponent(q.wallet) + "&ref=" + encodeURIComponent(q.ref) + "&amt=" + encodeURIComponent(q.units) +
             "&dec=6&mint=" + encodeURIComponent(SOL.usdcMint) + "&usd=" + encodeURIComponent(q.usdCents) + "&inv=" + encodeURIComponent(q.invoice || "") + "&biz=" + encodeURIComponent(q.businessName || "Business");
         await handleText(text);
@@ -329,7 +346,7 @@
         const homeBtn = $("home-scan-btn"); if (homeBtn) homeBtn.addEventListener("click", open);
         ["bizpay-back-btn", "bizpay-logo-btn", "bizpay-cancel-btn", "bizpay-done-btn"].forEach(function (id) { const b = $(id); if (b) b.addEventListener("click", go); });
         const cam = $("bizpay-cam-btn"); if (cam) cam.addEventListener("click", startScan);
-        const use = $("bizpay-paste-btn"); if (use) use.addEventListener("click", function () { handleText($("bizpay-paste").value); });
+        const use = $("bizpay-paste-btn"); if (use) use.addEventListener("click", function () { routeText($("bizpay-paste").value); });
         const payBtn = $("bizpay-pay-btn"); if (payBtn) payBtn.addEventListener("click", pay);
         checkLink();
     }
