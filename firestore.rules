@@ -118,6 +118,25 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---------- business payment requests sent to a username ----------
+    // A VyqilPay business (signed in, email verified) can send a request to a person. The money side lives in the merchant service
+    // and is checked on the blockchain; this document only puts the request in the person's Requests list.
+    match /bizInvites/{id} {
+      allow read: if signedIn() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if verified()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.keys().hasOnly(['fromUid', 'fromHandle', 'fromName', 'toUid', 'toUsername', 'requestId', 'usdCents', 'note', 'invoice', 'status', 'createdAt'])
+        && request.resource.data.fromHandle is string && request.resource.data.fromHandle.matches('^[a-z0-9_]{3,24}[.]biz$')
+        && request.resource.data.requestId is string && request.resource.data.requestId.matches('^[a-f0-9]{8,40}$')
+        && request.resource.data.usdCents is int && request.resource.data.usdCents >= 100;
+      allow update: if signedIn() && resource.data.status == 'Pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && ((resource.data.toUid == request.auth.uid && request.resource.data.status == 'Declined')
+         || (resource.data.fromUid == request.auth.uid && request.resource.data.status == 'Cancelled'));
+    }
+
     // ---------- payment requests ----------
     match /requests/{id} {
       allow read: if signedIn() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
