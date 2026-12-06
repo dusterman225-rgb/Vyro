@@ -616,6 +616,7 @@
         results.forEach(function (snap) { snap.docs.forEach(function (d) { byId[d.id] = Object.assign({ id: d.id }, d.data()); }); });
         // Business requests sent to this username (kept apart from person-to-person requests).
         let invites = [];
+        let bizError = "";
         try {
             const snap = await firebaseDB.collection("bizInvites").where("toUid", "==", me.uid).limit(50).get();
             invites = snap.docs.map(function (d) { return Object.assign({ id: d.id, kind: "biz" }, d.data()); });
@@ -628,11 +629,11 @@
                     if (q.paid) r.status = "Paid"; else if (q.status === "cancelled") r.status = "Cancelled"; else if (q.status === "expired" || Date.now() > q.expiresAt) r.status = "Expired";
                 } catch (e) { /* leave Pending */ }
             }));
-        } catch (e) { console.warn("VYQIL: could not load business requests", e); }
+        } catch (e) { console.warn("VYQIL: could not load business requests", e); bizError = (e && (e.code || e.message)) || "unknown"; }
         invites.forEach(function (r) {
             byId["biz_" + r.id] = Object.assign({}, r, { fromUsername: r.fromHandle, businessName: r.fromName, amount: "", asset: "USDC" });
         });
-        return Object.keys(byId).map(function (id) {
+        const out = Object.keys(byId).map(function (id) {
             const r = byId[id];
             const incoming = r.toUid === me.uid;
             return Object.assign({}, r, {
@@ -641,6 +642,8 @@
                 time: millis(r.createdAt)
             });
         }).sort(function (a, b) { return b.time - a.time; });
+        out.bizError = bizError;
+        return out;
     }
 
     // Lightweight: recent payments sent TO me that carry a message (for the home "New Transaction with Message" button).

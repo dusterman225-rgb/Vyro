@@ -1470,7 +1470,8 @@ async function loadRequestsScreen() {
     outBox.innerHTML = "";
     const incoming = list.filter(function (r) { return r.direction === "incoming"; });
     const outgoing = list.filter(function (r) { return r.direction === "outgoing"; });
-    incoming.forEach(function (r) { inBox.appendChild(requestRow(r)); });
+    if (list.bizError) { const eb = document.createElement("div"); eb.className = "request-sub"; eb.style.color = "#ff6b6b"; eb.textContent = "Could not load business requests (" + list.bizError + ")."; inBox.appendChild(eb); }
+    incoming.forEach(function (r) { try { inBox.appendChild(requestRow(r)); } catch (e) { const eb = document.createElement("div"); eb.className = "request-sub"; eb.style.color = "#ff6b6b"; eb.textContent = "Could not show a request (" + (e && e.message) + ")."; inBox.appendChild(eb); } });
     outgoing.forEach(function (r) { outBox.appendChild(requestRow(r)); });
     if (inEmpty) { inEmpty.textContent = failed ? "Could not load requests. Close this screen and open it again." : "No requests for you."; inEmpty.style.display = (failed || !incoming.length) ? "block" : "none"; }
     if (outEmpty) outEmpty.style.display = (failed || outgoing.length) ? "none" : "block";
