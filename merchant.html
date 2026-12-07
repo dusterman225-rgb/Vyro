@@ -263,6 +263,72 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
     }
     sq.oninput = function () { if (!refundBusy) draw(); }; onList = function () { if (!refundBusy) draw(); }; draw(); refreshList(); updateNav();
   }
+  // ---- approve a refund in this page: your connected wallet signs, VyqilPay pays the network fee ----
+  var LIBS = null, wcInitP = null;
+  function loadScript(src, cors) { return new Promise(function (res, rej) { var t = document.createElement('script'); t.src = src; if (cors) t.crossOrigin = 'anonymous'; t.onload = res; t.onerror = function () { rej(new Error('Could not load part of the payment system. Check your connection.')); }; document.head.appendChild(t); }); }
+  function loadSignLibs() {
+    if (LIBS) return LIBS;
+    LIBS = (window.solanaWeb3 ? Promise.resolve() : loadScript('https://unpkg.com/@solana/web3.js@1.98.4/lib/index.iife.min.js', true)).then(function () { return window.VYROTransfer ? 0 : loadScript('js/transfer.js'); }).then(function () { return window.VYROSponsor ? 0 : loadScript('js/sponsor.js'); }).catch(function (e) { LIBS = null; throw e; });
+    return LIBS;
+  }
+  function injectedProvider() { var p = (window.trustwallet && window.trustwallet.solana) || (window.phantom && window.phantom.solana) || (window.backpack && window.backpack.solana) || window.solflare || window.solana; return p && typeof p.signTransaction === 'function' ? p : null; }
+  function wcClient() {
+    var cfg = window.VYRO_CONFIG || {}; if (!cfg.walletConnectProjectId) return Promise.reject(new Error('WalletConnect is not set up on this site.'));
+    return wcInitP || (wcInitP = wcLoad().then(function (SC) { return SC.init({ projectId: cfg.walletConnectProjectId, metadata: { name: 'VyqilPay Business', description: 'Approve refunds from your business wallet', url: location.origin, icons: [] } }); }).catch(function (e) { wcInitP = null; throw e; }));
+  }
+  function wcFind(client, wallet) {
+    var all = []; try { all = client.session.getAll(); } catch (e) {}
+    for (var i = 0; i < all.length; i++) { var accs = (all[i].namespaces.solana && all[i].namespaces.solana.accounts) || [], meth = (all[i].namespaces.solana && all[i].namespaces.solana.methods) || [];
+      for (var k = 0; k < accs.length; k++) { var p = accs[k].split(':'); if (p[2] === wallet && meth.indexOf('solana_signTransaction') >= 0) return { session: all[i], chainId: p[0] + ':' + p[1] }; } }
+    return null;
+  }
+  // Reuses the wallet connection from last time when it is still alive; otherwise shows a QR / open-wallet button once.
+  function wcEnsure(wallet, panel) {
+    return wcClient().then(function (client) {
+      var have = wcFind(client, wallet); if (have) return { client: client, session: have.session, chainId: have.chainId };
+      var chains = ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'];
+      return client.connect({ optionalNamespaces: { solana: { methods: ['solana_signTransaction', 'solana_signMessage'], chains: chains, events: [] } } }).then(function (r) {
+        panel.textContent = ''; panel.appendChild(mk('div', 'm', 'Connect your business wallet once: scan this with the wallet app, or tap Open wallet on this phone.'));
+        if (window.qrcode) { var q = qrSvg(r.uri); q.style.maxWidth = '200px'; panel.appendChild(q); }
+        var o = mk('a', 'big', 'OPEN WALLET'); o.href = r.uri; o.style.cssText = 'display:block;text-align:center;margin-top:10px;padding:12px;border:1px solid var(--blue);border-radius:12px;color:inherit;text-decoration:none'; panel.appendChild(o);
+        return r.approval();
+      }).then(function (session) { panel.textContent = ''; var f = wcFind(client, wallet); if (!f) { try { client.disconnect({ topic: session.topic, reason: { code: 6000, message: 'wrong account' } }); } catch (e) {} throw new Error('The wallet connected a different account than your business wallet (' + wallet.slice(0, 6) + '…' + wallet.slice(-4) + '). Switch accounts in the wallet and try again.'); } return { client: client, session: f.session, chainId: f.chainId }; });
+    });
+  }
+  // Returns the signed transaction bytes. Tries the wallet built into this browser first, otherwise WalletConnect.
+  function signTx(built, wallet, panel, useWc) {
+    var T = window.VYROTransfer, tx = built.transaction, p = useWc ? null : injectedProvider();
+    if (p) {
+      return Promise.resolve(p.publicKey ? null : p.connect()).then(function () {
+        if (p.publicKey && p.publicKey.toString() !== wallet) throw new Error('Your wallet is on a different account. Switch to your business wallet (' + wallet.slice(0, 6) + '…' + wallet.slice(-4) + ') and try again.');
+        return p.signTransaction(tx);
+      }).then(function (signed) { return signed.serialize({ requireAllSignatures: false, verifySignatures: false }); });
+    }
+    return wcEnsure(wallet, panel).then(function (w) {
+      panel.textContent = 'Approve the refund in your wallet…';
+      var raw = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+      return w.client.request({ topic: w.session.topic, chainId: w.chainId, request: { method: 'solana_signTransaction', params: { transaction: T.bytesToBase64(raw) } } }).then(function (res) {
+        if (res && res.transaction) return T.base64ToBytes(res.transaction);
+        if (res && res.signature) { var sb = T.base58Decode(res.signature); tx.addSignature(new solanaWeb3.PublicKey(wallet), solanaWeb3.Buffer ? solanaWeb3.Buffer.from(sb) : sb); return tx.serialize({ requireAllSignatures: false, verifySignatures: false }); }
+        throw new Error('The wallet returned no signature.');
+      });
+    });
+  }
+  // Builds the same transfer as a normal VyqilPay send (person mode: VyqilPay pays the network fee, 1% added on top), has the wallet sign it, sends it.
+  function sendRefund(rf, panel, setMsg, useWc) {
+    var CFGs = (window.VYRO_CONFIG || {}).solana || {}, treasury = ((window.VYRO_CONFIG || {}).fee || {}).treasuryAddress, units = BigInt(rf.units), T, built;
+    if (!treasury) return Promise.reject(new Error('Setup problem: no VyqilPay fee address in js/config.js.'));
+    setMsg('Preparing…');
+    return loadSignLibs().then(function () { T = window.VYROTransfer; return window.VYROSponsor.quote(rf.to); }).then(function (q) {
+      return T.buildSponsoredUsdc({ config: CFGs, connection: new solanaWeb3.Connection(CFGs.rpcUrl, 'confirmed'), sender: rf.from, recipient: rf.to, units: units, mode: 'person', feeRecipient: treasury, gasWallet: q.gasWallet, newAccount: q.newAccount, startupUnits: q.startupUnits });
+    }).then(function (b) {
+      built = b; if (built.receiveUnits !== units) throw new Error('Internal check failed: the customer would not receive the full refund. Nothing was sent.');
+      setMsg('Approve in your wallet…'); return signTx(built, rf.from, panel, useWc);
+    }).then(function (raw) { setMsg('Sending…'); window.VYROSponsor.setMode('person'); return window.VYROSponsor.send(raw, 'person'); })
+      .then(function (r) { return r.signature; })
+      .catch(function (e) { var m = String((e && (e.message || (e.error && e.error.message))) || ''); if (/reject|declin|denied|cancel/i.test(m)) throw new Error('You declined the request in your wallet. No refund was sent.'); throw new Error(m || 'The refund could not be sent. Nothing was moved.'); });
+  }
+
   // ---- refunds (managers and the owner) ----
   function refundPanel(r, det, rem) {
     refundBusy = true; var box = mk('div', 'det'); box.style.cssText = 'border:1px solid var(--blue);border-radius:12px;padding:10px;margin-top:8px'; det.appendChild(box);
@@ -278,12 +344,13 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
       box.textContent = ''; clearInterval(timer);
       if (rf.status === 'sent') { box.appendChild(mk('div', 'ok', '✓ Refund of $' + rf.amount + ' sent to the customer.')); box.appendChild(btn('DONE', function () { close(); refreshList(); }, 'big')); return; }
       var fee = Math.ceil(Number(rf.units) * 0.01) / 1e6;
-      box.appendChild(mk('div', '', 'Refund $' + rf.amount + ' to the customer. $' + (Number(rf.units) / 1e6 + fee).toFixed(2) + ' leaves your business wallet: the refund plus the 1% VyqilPay fee ($' + fee.toFixed(2) + '). The customer receives the full $' + rf.amount + '.'));
-      box.appendChild(mk('div', 'm', 'Open the refund in VyqilPay on a phone or computer where your business wallet (' + rf.from.slice(0, 6) + '…' + rf.from.slice(-4) + ') is connected, then approve it in that wallet.'));
-      var a = mk('a', 'big', 'OPEN REFUND IN VYQILPAY'); a.href = rf.link; a.target = '_blank'; a.rel = 'noopener'; a.style.cssText = 'display:block;text-align:center;margin-top:10px;padding:12px;border:1px solid var(--blue);border-radius:12px;color:inherit;text-decoration:none'; box.appendChild(a);
-      box.appendChild(mk('div', 'm', 'Or scan this with the phone that has your business wallet:')); if (window.qrcode) { var q = qrSvg(rf.link); q.style.maxWidth = '200px'; box.appendChild(q); }
-      var cp = mk('div', 'm', 'Copy refund link'); cp.style.cssText = 'text-decoration:underline;cursor:pointer'; cp.onclick = function () { try { navigator.clipboard.writeText(rf.link); cp.textContent = 'Copied'; } catch (e) {} }; box.appendChild(cp);
-      var st = mk('div', 'm', 'Waiting for the transfer to confirm…'); box.appendChild(st);
+      box.appendChild(mk('div', '', 'Refund $' + rf.amount + ' to the customer. $' + (Number(rf.units) / 1e6 + fee).toFixed(2) + ' leaves your business wallet: the refund plus the 1% VyqilPay fee ($' + fee.toFixed(2) + '). VyqilPay pays the network fee. The customer receives the full $' + rf.amount + '.'));
+      var wcp = mk('div'), msg = mk('div', 'm'), er0 = mk('div', 'err'), go;
+      function run(useWc) { go.disabled = true; er0.textContent = ''; sendRefund(rf, wcp, function (t) { msg.textContent = t; }, useWc).then(function (sig) { msg.textContent = 'Sent. Confirming on the network…'; wcp.textContent = ''; settle(sig, 0); }).catch(function (e) { go.disabled = false; wcp.textContent = ''; msg.textContent = ''; er0.textContent = e.message; }); }
+      function settle(sig, n) { api('/m/refund', { action: 'report', id: rf.id, signature: sig }).then(function (j) { show(j.refund); }).catch(function (e) { if (n > 14) { msg.textContent = 'The refund was sent. Confirmation is taking a while; this page updates by itself.'; return; } setTimeout(function () { settle(sig, n + 1); }, 4000); }); }
+      go = btn(injectedProvider() ? 'APPROVE REFUND IN MY WALLET' : 'CONNECT WALLET AND APPROVE', function () { run(false); }, 'big'); box.appendChild(go); box.appendChild(msg); box.appendChild(wcp); box.appendChild(er0);
+      if (injectedProvider()) { var wl = mk('div', 'm', 'Use WalletConnect instead'); wl.style.cssText = 'text-decoration:underline;cursor:pointer'; wl.onclick = function () { run(true); }; box.appendChild(wl); }
+      var al = mk('a', 'm', 'Or open this refund in the VyqilPay app'); al.href = rf.link; al.target = '_blank'; al.rel = 'noopener'; al.style.cssText = 'display:block;margin-top:8px;color:var(--blue)'; box.appendChild(al);
       var tid = field(box, 'IF THIS DOES NOT UPDATE BY ITSELF: PASTE THE TRANSACTION ID', mk('input')); tid.autocapitalize = 'off'; var er = mk('div', 'err'); box.appendChild(er);
       box.appendChild(btn('CONFIRM WITH TRANSACTION ID', function (b) { b.disabled = true; er.textContent = ''; api('/m/refund', { action: 'report', id: rf.id, signature: tid.value.trim() }).then(function (j) { show(j.refund); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'g'));
       box.appendChild(btn('CANCEL THIS REFUND', function (b) { b.disabled = true; api('/m/refund', { action: 'cancel', id: rf.id }).then(close).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'g'));

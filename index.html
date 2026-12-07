@@ -127,6 +127,14 @@ setTimeout(function(){window.vqBootDone();},12000);
             </button>
 
             <button
+                id="profile-menu-favorites"
+                class="profile-menu-item"
+                type="button"
+            >
+                FAVORITES
+            </button>
+
+            <button
                 id="profile-menu-business"
                 class="profile-menu-item"
                 type="button"
@@ -1529,6 +1537,32 @@ setTimeout(function(){window.vqBootDone();},12000);
         </div>
         <div id="requests-outgoing" class="requests-list"></div>
         <p id="requests-outgoing-empty" class="requests-empty">You have not requested anything yet.</p>
+
+    </div>
+
+</section>
+
+
+<section id="favorites-screen" class="screen">
+
+    <div class="internal-header">
+        <button id="favorites-back-btn" class="back-button" type="button">‹</button>
+        <button id="favorites-home-logo-btn" class="home-logo-button" type="button">VYQIL</button>
+    </div>
+
+    <div class="send-content">
+
+        <h1>Favorites</h1>
+        <p class="requests-empty" style="display:block">Save the usernames you send to most. Tap SEND to start a payment to one.</p>
+
+        <label for="favorites-input">ADD A FAVORITE</label>
+        <input id="favorites-input" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="username (no @)">
+        <div id="favorites-suggestions" class="suggestions" role="listbox"></div>
+        <button id="favorites-add-btn" class="primary-button" type="button">ADD FAVORITE</button>
+        <p id="favorites-msg" class="requests-empty" style="display:block"></p>
+
+        <div id="favorites-list" class="requests-list"></div>
+        <p id="favorites-empty" class="requests-empty">No favorites yet.</p>
 
     </div>
 

@@ -44,6 +44,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---------- favorites: usernames a person saves for quick sending (private to that person) ----------
+    match /users/{uid}/favorites/{name} {
+      allow read, delete: if isOwner(uid);
+      allow create: if isOwner(uid) && verified() && nameOk(name)
+        && request.resource.data.keys().hasOnly(['username', 'createdAt'])
+        && request.resource.data.username == name;
+      allow update: if false;
+    }
+
     // ---------- username directory ----------
     match /usernames/{username} {
       // Exact-name lookup only, for signed-in verified people. No listing, so the directory cannot be scraped.
@@ -130,7 +139,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['fromUid', 'fromHandle', 'fromName', 'toUid', 'toUsername', 'requestId', 'usdCents', 'note', 'invoice', 'status', 'createdAt'])
         && request.resource.data.fromHandle is string && request.resource.data.fromHandle.matches('^[a-z0-9_]{3,24}[.]biz$')
         && request.resource.data.requestId is string && request.resource.data.requestId.matches('^[a-f0-9]{8,40}$')
-        && request.resource.data.usdCents is int && request.resource.data.usdCents >= 100;
+        && request.resource.data.usdCents is int && request.resource.data.usdCents >= 50;
       allow update: if signedIn() && resource.data.status == 'Pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && ((resource.data.toUid == request.auth.uid && request.resource.data.status == 'Declined')
