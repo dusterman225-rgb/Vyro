@@ -16,6 +16,7 @@
     const BIZ_FEE_BPS = 200;            // 2%, paid by the business out of the payment (must match js/transfer.js and the payments worker)
     const $ = function (id) { return document.getElementById(id); };
 
+    const BIZ_MIN = "0.50";   // smallest payment to a business, in dollars (matches the merchant service)
     let curReq = null, curNote = "", conn = null, pending = null, stream = null, timer = null, busy = false, jsqrLoading = null;
 
     function getConn() {
@@ -54,7 +55,7 @@
         const units = BigInt(amt);
         if (coin === "USDC" && q.get("mint") !== SOL.usdcMint) return bad("This code asks for a different token than USDC.");
         const c = COINS.get(coin);
-        if (units < T.parseAmount(c.min, c.decimals).units) return bad("The minimum payment is " + c.min + " " + coin + ".");
+        if (units < T.parseAmount(BIZ_MIN, c.decimals).units) return bad("The minimum payment is " + BIZ_MIN + " " + coin + ".");
         if (units > T.parseAmount(c.max, c.decimals).units) return bad("This is above the " + c.max + " " + coin + " per-payment limit in VYQIL.");
         const usd = parseInt(q.get("usd"), 10);
         if (coin === "USDC" && Number.isFinite(usd) && BigInt(usd) * 10000n !== units) return bad("The dollar amount and the USDC amount in this code do not match. Do not pay it.");
@@ -76,7 +77,7 @@
         let built;
         try {
             const q = await window.VYROSponsor.quote(d.to);
-            built = await T.buildSponsoredUsdc({ config: SOL, connection: getConn(), sender: sender, recipient: d.to, units: d.units, mode: "biz",
+            built = await T.buildSponsoredUsdc({ config: SOL, connection: getConn(), sender: sender, recipient: d.to, units: d.units, mode: d.mode === "person" ? "person" : "biz",
                 feeRecipient: treasury, gasWallet: q.gasWallet, newAccount: q.newAccount, startupUnits: q.startupUnits, reference: d.ref });
         } catch (e) {
             if (e.code && !/^INSUFFICIENT/.test(e.code) && e.code !== "network" && e.message) throw userError(e.message);
@@ -84,8 +85,8 @@
             console.error("VYQIL biz build error:", e);
             throw userError("Could not reach the Solana network. Please try again in a moment.");
         }
-        // The customer must be charged exactly what the code says, no more.
-        if (built.totalUnits !== d.units) throw userError("Internal check failed: the total did not match the code. Nothing was sent.");
+        // The customer must be charged exactly what the code says, no more. (A refund is the other way round: the customer must RECEIVE the full amount.)
+        if (d.mode === "person" ? built.receiveUnits !== d.units : built.totalUnits !== d.units) throw userError("Internal check failed: the amount did not match. Nothing was sent.");
         return built;
     }
 
@@ -172,23 +173,24 @@
             } else built = await build(d, sender);
             stage("Approve in your wallet...");
             let result;
-            VYROSponsor.setMode("biz"); try { result = await VYROWallet.requestSignature(built.transaction, sender, { signOnly: true, rebuild: async function () { built = await build(d, sender); return built.transaction; } }); }
+            VYROSponsor.setMode(d.mode === "person" ? "person" : "biz"); try { result = await VYROWallet.requestSignature(built.transaction, sender, { signOnly: true, rebuild: async function () { built = await build(d, sender); return built.transaction; } }); }
             catch (e) {
                 if (VYROWallet.isUserRejection(e)) throw userError("You declined the request in your wallet. No payment was made.");
                 throw userError(walletFeeHint(e.message || "Your wallet could not sign this payment."));
             }
             let id;
             stage("Submitting...");
-            try { id = (await window.VYROSponsor.send(result.signedRaw, "biz")).signature; }
+            try { id = (await window.VYROSponsor.send(result.signedRaw, d.mode === "person" ? "person" : "biz")).signature; }
             catch (e) { console.error("VYQIL biz send error:", e); throw userError(e.message || "Vyqil could not send this payment. No funds were moved."); }
-            saveRecord(d, id, sender);
-            reportRequest(id);
+            if (d.refundId) reportRefund(d.refundId, id); else { saveRecord(d, id, sender); reportRequest(id); }
             stage("Confirming...");
             const final = await waitForConfirmation(id, built.lastValidBlockHeight);
             const dec = d.dec;
             const done = $("bizpay-done-text");
             if (final === "Failed") {
                 done.textContent = "The payment failed on Solana. No " + d.coin + " was moved.";
+            } else if (d.refundId) {
+                done.textContent = "Refund of " + T.formatUnits(d.units, dec) + " " + d.coin + " sent to the customer. " + (final === "Confirmed" ? "Confirmed on Solana. The refund shows as sent in your business page." : "Submitted. It is still confirming; your business page updates when it finishes.");
             } else {
                 done.textContent = T.formatUnits(d.units, dec) + " " + d.coin + " paid to " + d.biz + (d.inv ? " (invoice " + d.inv + ")" : "") + ". " +
                     (curNote ? "\u201C" + curNote + "\u201D " : "") +
@@ -318,6 +320,41 @@
             "&dec=6&mint=" + encodeURIComponent(SOL.usdcMint) + "&usd=" + encodeURIComponent(q.usdCents) + "&inv=" + encodeURIComponent(q.invoice || "") + "&biz=" + encodeURIComponent(q.businessName || "Business");
         await handleText(text);
     }
+    // ---------- refunds: the business wallet sends USDC back to the customer, like a normal VyqilPay transfer ----------
+    // Normal transfer rules: VyqilPay pays the network fee, and 1% is added on top (paid by the business wallet). The customer receives the full amount.
+    async function payRefund(id) {
+        id = String(id || "").replace(/[^a-f0-9]/gi, "").slice(0, 40);
+        if (!id) return;
+        open(); say("bizpay-scan-msg", "Loading refund...", false);
+        let rf;
+        try { const res = await fetch(merchantBase() + "/m/refund/get?id=" + id), j = await res.json(); if (!res.ok || !j.ok) throw new Error(j.detail || "This refund was not found."); rf = j.refund; }
+        catch (e) { say("bizpay-scan-msg", (e && e.message) || "Could not load this refund.", true); return; }
+        if (rf.status !== "open") { say("bizpay-scan-msg", rf.status === "sent" ? "This refund has already been sent." : "This refund was cancelled.", true); return; }
+        const probe = checkBuild(); if (probe) { say("bizpay-scan-msg", probe, true); return; }
+        say("bizpay-scan-msg", "Checking...", false);
+        try {
+            const wallet = activeWalletFor("USDC");
+            if (wallet.address !== rf.from) throw userError("This refund must be sent from your business wallet (" + short(rf.from) + "). Connect that wallet in Wallets, make it the active wallet, then open this refund again.");
+            const d = { coin: "USDC", mode: "person", to: rf.to, ref: "", units: BigInt(rf.units), dec: 6, inv: rf.invoice || "", biz: "Refund to customer", usd: null, refundId: id };
+            const built = await build(d, wallet.address);
+            pending = { d: d, wallet: wallet, built: built, at: Date.now() };
+            $("bizpay-biz").textContent = "REFUND TO CUSTOMER";
+            $("bizpay-inv").textContent = rf.invoice ? "Sale " + rf.invoice : "-";
+            $("bizpay-amount").textContent = T.formatUnits(d.units, 6) + " USDC refund";
+            $("bizpay-to").textContent = short(rf.to);
+            $("bizpay-wallet").textContent = (wallet.provider || wallet.type || "Wallet") + " - " + short(wallet.address);
+            $("bizpay-note").textContent = "The customer receives the full " + T.formatUnits(d.units, 6) + " USDC. A 1% Vyqil fee (" + T.formatUnits(built.feeUnits, 6) + " USDC) is added to cover the network fee, so " + T.formatUnits(built.totalUnits, 6) + " USDC leaves your wallet in total.";
+            say("bizpay-confirm-msg", "", false);
+            view("confirm");
+        } catch (e) {
+            console.error("VYQIL refund check failed:", e);
+            view("scan");
+            say("bizpay-scan-msg", e.userFacing ? e.message : "Unable to prepare this refund. Please try again.", true);
+        }
+    }
+    function reportRefund(id, signature) {
+        try { fetch(merchantBase() + "/m/refund/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id, signature: signature }) }).catch(function () { /* the business page also checks */ }); } catch (e) { /* hint only */ }
+    }
     // Tells the merchant service which transaction was sent. It is only a hint: the service checks the chain itself before anything is marked paid.
     function reportRequest(signature) {
         if (!curReq) return;
@@ -325,7 +362,14 @@
         try { fetch(merchantBase() + "/m/r/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id, signature: signature }) }).catch(function () { /* the merchant service also finds the payment by its reference */ }); } catch (e) { /* optional */ }
     }
     function checkLink() {
-        let id = null;
+        let id = null, rid = null;
+        try { const u = new URL(location.href); rid = u.searchParams.get("refund"); if (rid) { u.searchParams.delete("refund"); history.replaceState(null, "", u.pathname + (u.search || "") + u.hash); try { sessionStorage.setItem("vyro:refundreq", rid); } catch (e) { /* ignore */ } } } catch (e) { /* ignore */ }
+        if (!rid) { try { rid = sessionStorage.getItem("vyro:refundreq"); } catch (e) { /* ignore */ } }
+        if (rid) {
+            const goR = function () { try { sessionStorage.removeItem("vyro:refundreq"); } catch (e) { /* ignore */ } setTimeout(function () { payRefund(rid); }, 800); };
+            if (typeof firebaseAuth !== "undefined" && firebaseAuth.onAuthStateChanged) { let doneR = false; firebaseAuth.onAuthStateChanged(function (u) { if (u && !doneR) { doneR = true; goR(); } }); }
+            return;
+        }
         try { const u = new URL(location.href); id = u.searchParams.get("pay"); if (id) { u.searchParams.delete("pay"); history.replaceState(null, "", u.pathname + (u.search || "") + u.hash); } } catch (e) { /* ignore */ }
         if (!id) { try { id = sessionStorage.getItem("vyro:payreq"); } catch (e) { /* ignore */ } } else { try { sessionStorage.setItem("vyro:payreq", id); } catch (e) { /* ignore */ } }
         if (!id) return;
@@ -352,5 +396,5 @@
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 
-    window.VYROBizPay = { version: "2026-12-05-r1", parseCode: parseCode, split: split, open: open, payRequest: payRequest };
+    window.VYROBizPay = { version: "2026-12-06-r2", parseCode: parseCode, split: split, open: open, payRequest: payRequest, payRefund: payRefund };
 })();
