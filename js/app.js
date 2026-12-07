@@ -2314,6 +2314,54 @@ if (securityBackButton) {
 })();
 
 // =========================================================
+// FAVORITES: usernames saved for quick sending (profile menu > FAVORITES)
+// =========================================================
+(function () {
+    const screen = document.getElementById("favorites-screen");
+    if (!screen) return;
+    const listEl = document.getElementById("favorites-list"), emptyEl = document.getElementById("favorites-empty"), msgEl = document.getElementById("favorites-msg");
+    const input = document.getElementById("favorites-input"), addBtn = document.getElementById("favorites-add-btn");
+    function say(t, bad) { msgEl.textContent = t || ""; msgEl.style.color = bad ? "#ff6b6b" : ""; }
+    async function load() {
+        let names = [];
+        try { names = await VYROPayments.loadFavorites(); } catch (e) { say("Could not load your favorites. Please try again.", true); }
+        listEl.innerHTML = "";
+        names.forEach(function (name) {
+            const row = document.createElement("div"); row.className = "request-row";
+            row.style.cssText = "display:flex;align-items:center;gap:8px;justify-content:space-between;padding:10px 0";
+            const label = document.createElement("div"); label.textContent = "@" + name; label.style.cssText = "font-weight:700;flex:1;word-break:break-all";
+            const send = document.createElement("button"); send.type = "button"; send.className = "primary-button request-btn"; send.textContent = "SEND";
+            send.addEventListener("click", function () {
+                showScreen(sendScreen);
+                const r = document.getElementById("send-recipient");
+                if (r) { r.value = name; r.dispatchEvent(new Event("input", { bubbles: true })); }
+            });
+            const del = document.createElement("button"); del.type = "button"; del.className = "secondary-button request-btn"; del.textContent = "REMOVE";
+            del.addEventListener("click", async function () {
+                del.disabled = true;
+                try { await VYROPayments.removeFavorite(name); say(""); } catch (e) { say(e.userFacing ? e.message : "Could not remove it.", true); }
+                load();
+            });
+            row.appendChild(label); row.appendChild(send); row.appendChild(del); listEl.appendChild(row);
+        });
+        emptyEl.style.display = names.length ? "none" : "block";
+    }
+    async function add() {
+        say(""); addBtn.disabled = true;
+        try { const n = await VYROPayments.addFavorite(input.value); input.value = ""; say("Added @" + n + "."); }
+        catch (e) { say(e.userFacing ? e.message : "Could not add that favorite.", true); }
+        addBtn.disabled = false; load();
+    }
+    function open() { say(""); input.value = ""; load(); showScreen(screen); }
+    const menu = document.getElementById("profile-menu-favorites"); if (menu) menu.addEventListener("click", open);
+    addBtn.addEventListener("click", add);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    const back = document.getElementById("favorites-back-btn"); if (back) back.addEventListener("click", function () { showScreen(homeScreen); });
+    const logo = document.getElementById("favorites-home-logo-btn"); if (logo) logo.addEventListener("click", function () { showScreen(homeScreen); });
+    attachUserSearch(input, document.getElementById("favorites-suggestions"));
+})();
+
+// =========================================================
 // BUSINESS PAGE: set up VyqilPay for your business, requests from businesses, payments you made to businesses
 // =========================================================
 (function () {

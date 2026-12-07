@@ -541,6 +541,31 @@
         return snap.docs.map(function (d) { return d.id; }).filter(function (n) { return n !== me; });
     }
 
+    // ---------- favorites (usernames saved for quick sending) ----------
+    function favCol() { const me = firebaseAuth.currentUser; return firebaseDB.collection("users").doc(me.uid).collection("favorites"); }
+    async function loadFavorites() {
+        const snap = await favCol().limit(100).get();
+        return snap.docs.map(function (d) { return d.id; }).sort();
+    }
+    async function addFavorite(raw) {
+        const name = VYROTransfer.normalizeUsername(raw);
+        if (!VYROTransfer.isValidUsername(name)) throw userError("Enter a VyqilPay username: 3 to 20 letters, numbers or underscores.");
+        const me = (VYROWallet.getUsername && VYROWallet.getUsername()) || "";
+        if (name === me) throw userError("That is your own username.");
+        let exists = false;
+        try { exists = (await firebaseDB.collection("usernames").doc(name).get()).exists; }
+        catch (e) { throw userError("Could not check that username. Please try again."); }
+        if (!exists) throw userError("No VyqilPay user has the username " + name + ". Check the spelling.");
+        if ((await loadFavorites()).length >= 50) throw userError("You can save up to 50 favorites.");
+        try { await favCol().doc(name).set({ username: name, createdAt: firebase.firestore.FieldValue.serverTimestamp() }); }
+        catch (e) { console.error("VYQIL favorite error:", e); throw userError("Could not save the favorite. Please try again."); }
+        return name;
+    }
+    async function removeFavorite(name) {
+        try { await favCol().doc(VYROTransfer.normalizeUsername(name)).delete(); }
+        catch (e) { throw userError("Could not remove the favorite. Please try again."); }
+    }
+
     // ---------- payment requests ----------
     // A request is a document the requester writes and the payer can read. It moves no money:
     // the payer must still approve and sign a normal VYQIL payment in their own wallet.
@@ -734,6 +759,6 @@
         setPendingPayment, getPendingPayment, clearPendingPayment,
         validatePayment, validateWallet, resolveRecipient,
         quote, submit, loadHistory, getBalances, explorerUrl,
-        searchUsernames, createRequest, loadRequests, respondToInvite, loadMessages, respondToRequest
+        searchUsernames, createRequest, loadRequests, respondToInvite, loadFavorites, addFavorite, removeFavorite, loadMessages, respondToRequest
     };
 })();
