@@ -38,7 +38,7 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
   var CFG = window.VYRO_CONFIG || {}, BASE = String(CFG.merchantUrl || '').replace(/\/+$/, ''), SITE = location.origin + location.pathname.replace(/[^\/]*$/, '');
   firebase.initializeApp({ apiKey: 'AIzaSyAt_KQ3RqV6JJOk6rS_7wDIQV2V7yg7bhg', authDomain: 'vyro-104df.firebaseapp.com', projectId: 'vyro-104df', appId: '1:842493262222:web:115d699a41f09cb7c74cdf' });
   var auth = firebase.auth(), app = document.getElementById('app'), M = null, KEYS = [], tab = 'charge', counter = false, seen = {}, timer = null, curReq = null;
-  var DEFAULT_NOTE = 'Thank you for your business. Have a great day!', LIST = [], known = {}, baselined = false, bgTimer = null, onList = null, navRecv = null, PSEEN = {};
+  var ROLE = 'owner', refundBusy = false, DEFAULT_NOTE = 'Thank you for your business. Have a great day!', LIST = [], known = {}, baselined = false, bgTimer = null, onList = null, navRecv = null, PSEEN = {};
   function seenKey() { return 'vq_paidseen_' + (auth.currentUser ? auth.currentUser.uid : ''); }
   function loadSeen() { try { var v = localStorage.getItem(seenKey()); if (v) { PSEEN = JSON.parse(v) || {}; return true; } } catch (e) {} return false; }
   function saveSeen() { try { localStorage.setItem(seenKey(), JSON.stringify(PSEEN)); } catch (e) {} }
@@ -169,11 +169,12 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
   }
   // ---------------- main ----------------
   function main() {
-    app.textContent = ''; document.getElementById('sub').textContent = M.name + ' · ' + M.handle;
-    var nav = mk('nav'); onList = null; navRecv = null; var tabs = counter ? [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received']] : [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received'], ['qr', 'Counter QR'], ['stmt', 'Statements'], ['connect', 'Connect']];
+    app.textContent = ''; document.getElementById('sub').textContent = M.name + ' · ' + M.handle + ' · ' + ({ owner: 'Owner', manager: 'Manager', cashier: 'Cashier' }[ROLE] || '');
+    var nav = mk('nav'); onList = null; navRecv = null; var tabs = counter ? [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received']] : (isBoss() ? [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received'], ['qr', 'Counter QR'], ['stmt', 'Statements'], ['staff', 'Team'], ['connect', 'Connect']] : [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received'], ['qr', 'Counter QR']]);
     tabs.forEach(function (t) { var b = btn(t[1], function () { tab = t[0]; main(); }, tab === t[0] ? 'on' : 'g'); if (t[0] === 'received') navRecv = b; nav.appendChild(b); }); updateNav(); startBg(); app.appendChild(nav);
-    var c = mk('div', 'c'); app.appendChild(c); clearInterval(timer);
-    ({ charge: tCharge, sent: tSent, received: tReceived, qr: tQr, stmt: tStmt, connect: tConnect })[tab](c);
+    var c = mk('div', 'c'); app.appendChild(c); clearInterval(timer); refundBusy = false;
+    if (!isBoss() && (tab === 'stmt' || tab === 'staff' || tab === 'connect')) tab = 'charge';
+    ({ charge: tCharge, sent: tSent, received: tReceived, qr: tQr, stmt: tStmt, staff: tStaff, connect: tConnect })[tab](c);
     var f = mk('div', 'm'); f.appendChild(btn(counter ? 'EXIT COUNTER MODE' : 'COUNTER MODE (cashier screen)', function () { counter = !counter; tab = 'charge'; main(); }, 'g')); f.appendChild(btn('SIGN OUT', function () { auth.signOut(); }, 'g')); app.appendChild(f);
   }
   function showReq(box, rq) {
@@ -216,35 +217,104 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
       b.disabled = true; var db = firebase.firestore(), rq, sentTo = '';
       var tokenP = auth.currentUser.getIdToken(true);
       tokenP.then(function () { return db.collection('usernames').doc(name).get(); }).then(function (d) { if (!d.exists || !d.data().uid) throw new Error('No VyqilPay user has the username ' + name + '. Check the spelling.'); return d.data().uid; })
-        .then(function (toUid) { sentTo = toUid; return api('/m/request', { amount: am2.value.replace(/[$,\s]/g, ''), invoice: iv2.value, note: nt2.value, expiresMin: 1440 }).then(function (j) { rq = j.request;
+        .then(function (toUid) { sentTo = toUid; return api('/m/request', { amount: am2.value.replace(/[$,\s]/g, ''), invoice: iv2.value, note: nt2.value, expiresMin: 1440, customer: name }).then(function (j) { rq = j.request;
           return db.collection('bizInvites').add({ fromUid: auth.currentUser.uid, fromHandle: M.handle, fromName: M.name, toUid: toUid, toUsername: name, requestId: rq.id, usdCents: rq.usdCents != null ? rq.usdCents : Math.round(parseFloat(am2.value.replace(/[$,\s]/g, '')) * 100), note: String(nt2.value || '').slice(0, 140), invoice: String(iv2.value || '').slice(0, 30), status: 'Pending', createdAt: firebase.firestore.FieldValue.serverTimestamp() }); }); })
         .then(function () { b.disabled = false; ok2.textContent = 'Sent to ' + name + ' (account ending ' + String(sentTo).slice(-6) + '). It shows in their VyqilPay Requests list. You will see it as PAID under Payments when they pay. It expires in 24 hours.'; am2.value = ''; iv2.value = ''; nt2.value = DEFAULT_NOTE; un.value = ''; })
         .catch(function (e) { b.disabled = false; er2.textContent = (e && e.message && !/permission/i.test(e.message)) ? e.message : 'The request could not be saved (' + ((e && e.code) || 'unknown') + '). If this keeps happening, the Firebase rules may not be published yet.'; });
     }, 'big'));
   }
+  // search text for one payment: customer name, order, note, amount, wallet, cashier, date
+  function matches(r, q) {
+    q = String(q || '').trim().toLowerCase().replace(/^\$/, ''); if (!q) return true;
+    var hay = [r.customer, r.invoice, r.note, r.by, r.payer, r.id, (Number(r.units) / 1e6).toFixed(2), (Number(r.net) / 1e6).toFixed(2), when(r.createdAt)].join(' | ').toLowerCase();
+    return q.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
+  }
+  function isBoss() { return ROLE === 'owner' || ROLE === 'manager'; }
   function when(t) { try { return new Date(t).toLocaleString(); } catch (e) { return ''; } }
   function pillFor(r) { return mk('span', 'pill ' + (r.paid ? 'paid' : (r.status === 'failed' || r.status === 'mismatch' ? 'bad' : '')), r.paid ? 'PAID' : String(r.status).toUpperCase()); }
   function tSent(c) {
-    c.appendChild(mk('h2', '', 'Payments Sent')); c.appendChild(mk('div', 'm', 'Every payment request you have sent to customers (QR, link, username or your system).')); var list = mk('div'); c.appendChild(list);
-    function draw() { list.textContent = ''; if (!LIST.length) list.appendChild(mk('div', 'm', 'No payment requests yet.'));
-      LIST.forEach(function (r) { var row = mk('div', 'row'), l = mk('div'); l.appendChild(mk('div', '', usd(r.units) + (r.invoice ? ' · ' + r.invoice : ''))); l.appendChild(mk('div', 'm', when(r.createdAt))); row.appendChild(l); row.appendChild(pillFor(r)); list.appendChild(row); }); }
-    onList = draw; draw(); refreshList();
+    c.appendChild(mk('h2', '', 'Payments Sent')); c.appendChild(mk('div', 'm', 'Every payment request you have sent to customers (QR, link, username or your system).'));
+    var sq = mk('input'); sq.type = 'search'; sq.placeholder = 'Search: customer, order number, amount, cashier, date'; sq.autocomplete = 'off'; c.appendChild(sq); var list = mk('div'); c.appendChild(list);
+    function draw() { list.textContent = ''; var shown = LIST.filter(function (r) { return matches(r, sq.value); }); if (!shown.length) list.appendChild(mk('div', 'm', sq.value ? 'No request matches that search.' : 'No payment requests yet.'));
+      shown.forEach(function (r) { var row = mk('div', 'row'), l = mk('div'); l.appendChild(mk('div', '', usd(r.units) + (r.invoice ? ' · ' + r.invoice : ''))); l.appendChild(mk('div', 'm', (r.customer ? r.customer + ' · ' : '') + when(r.createdAt) + (r.by ? ' · ' + r.by : ''))); row.appendChild(l); row.appendChild(pillFor(r)); list.appendChild(row); }); }
+    sq.oninput = draw; onList = draw; draw(); refreshList();
   }
   function tReceived(c) {
-    c.appendChild(mk('h2', '', 'Payments Received')); c.appendChild(mk('div', 'm', 'Money that has arrived in your wallet. Tap a payment to see the details.')); var list = mk('div'); c.appendChild(list);
-    function draw() { list.textContent = ''; var paid = LIST.filter(function (r) { return r.paid; });
-      if (!paid.length) list.appendChild(mk('div', 'm', 'No payments received yet.'));
+    c.appendChild(mk('h2', '', 'Payments Received')); c.appendChild(mk('div', 'm', 'Money that has arrived in your wallet. Tap a payment to see the details.'));
+    var sq = mk('input'); sq.type = 'search'; sq.placeholder = 'Search: customer, order number, amount, wallet, cashier, date'; sq.autocomplete = 'off'; c.appendChild(sq); var list = mk('div'); c.appendChild(list);
+    function draw() { list.textContent = ''; var paid = LIST.filter(function (r) { return r.paid && matches(r, sq.value); });
+      if (!paid.length) list.appendChild(mk('div', 'm', sq.value ? 'No payment matches that search.' : 'No payments received yet.'));
       paid.forEach(function (r) {
         var wrap = mk('div'), row = mk('div', 'row tap' + (PSEEN[r.id] ? '' : ' new')), l = mk('div'), det = mk('div', 'det hide');
-        l.appendChild(mk('div', '', '+' + usd(r.net) + (r.invoice ? ' · ' + r.invoice : ''))); l.appendChild(mk('div', 'm', when(r.createdAt))); row.appendChild(l);
-        var p = mk('span', 'pill paid', PSEEN[r.id] ? 'PAID' : 'NEW'); row.appendChild(p);
+        l.appendChild(mk('div', '', '+' + usd(r.net) + (r.invoice ? ' · ' + r.invoice : ''))); l.appendChild(mk('div', 'm', (r.customer ? r.customer + ' · ' : '') + when(r.createdAt) + (r.by ? ' · ' + r.by : ''))); row.appendChild(l);
+        function lbl() { var rf = BigInt(r.refunded || '0'); return !PSEEN[r.id] ? 'NEW' : (rf >= BigInt(r.units) ? 'REFUNDED' : (rf > 0n ? 'PART REFUND' : 'PAID')); }
+        var p = mk('span', 'pill paid', lbl()); row.appendChild(p);
         det.appendChild(mk('div', '', 'Customer paid ' + usd(r.units) + ' · Vyqil fee ' + usd(r.fee) + ' · you received ' + usd(r.net)));
         if (r.invoice) det.appendChild(mk('div', '', 'Order: ' + r.invoice)); if (r.note) det.appendChild(mk('div', '', 'Note: ' + r.note));
         if (r.signature) { var a = mk('a', '', 'View on Solana'); a.href = 'https://solscan.io/tx/' + encodeURIComponent(r.signature); a.target = '_blank'; a.rel = 'noopener'; a.style.color = 'var(--blue)'; det.appendChild(a); }
-        row.onclick = function () { det.classList.toggle('hide'); if (!PSEEN[r.id]) { PSEEN[r.id] = 1; saveSeen(); row.classList.remove('new'); p.textContent = 'PAID'; updateNav(); } };
+        row.onclick = function () { det.classList.toggle('hide'); if (!PSEEN[r.id]) { PSEEN[r.id] = 1; saveSeen(); row.classList.remove('new'); p.textContent = lbl(); updateNav(); } };
+        if (r.customer) det.appendChild(mk('div', '', 'Customer: ' + r.customer));
+        if (r.payer) det.appendChild(mk('div', '', 'Customer wallet: ' + r.payer.slice(0, 6) + '…' + r.payer.slice(-6)));
+        if (r.by) det.appendChild(mk('div', '', 'Rung up by: ' + r.by));
+        if (BigInt(r.refunded || '0') > 0n) det.appendChild(mk('div', '', 'Refunded so far: ' + usd(r.refunded)));
+        var rem = BigInt(r.units) - BigInt(r.refunded || '0');
+        if (isBoss() && rem > 0n) { var rb = btn('REFUND…', function () { rb.classList.add('hide'); refundPanel(r, det, rem); }, 'g'); rb.style.marginTop = '8px'; det.appendChild(rb); }
         wrap.appendChild(row); wrap.appendChild(det); list.appendChild(wrap); });
     }
-    onList = draw; draw(); refreshList(); updateNav();
+    sq.oninput = function () { if (!refundBusy) draw(); }; onList = function () { if (!refundBusy) draw(); }; draw(); refreshList(); updateNav();
+  }
+  // ---- refunds (managers and the owner) ----
+  function refundPanel(r, det, rem) {
+    refundBusy = true; var box = mk('div', 'det'); box.style.cssText = 'border:1px solid var(--blue);border-radius:12px;padding:10px;margin-top:8px'; det.appendChild(box);
+    function close() { refundBusy = false; clearInterval(timer); box.remove(); }
+    function form() {
+      box.textContent = ''; box.appendChild(mk('div', '', 'Refund this sale. The money goes from your own business wallet back to the customer\'s wallet, like a normal VyqilPay transfer: the customer gets the full refund, VyqilPay pays the network fee, and a 1% fee is added on top, paid by your wallet. The 2% fee on the original sale is not returned.'));
+      var am = field(box, 'REFUND AMOUNT (USD, up to ' + usd(rem) + ')', mk('input')); am.inputMode = 'decimal'; am.value = (Number(rem) / 1e6).toFixed(2);
+      var why = field(box, 'REASON (optional)', mk('input')); var er = mk('div', 'err'); box.appendChild(er);
+      box.appendChild(btn('CREATE REFUND', function (b) { b.disabled = true; er.textContent = ''; api('/m/refund', { action: 'create', requestId: r.id, amount: am.value.replace(/[$,\s]/g, ''), reason: why.value }).then(function (j) { show(j.refund); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'big'));
+      box.appendChild(btn('CLOSE', close, 'g'));
+    }
+    function show(rf) {
+      box.textContent = ''; clearInterval(timer);
+      if (rf.status === 'sent') { box.appendChild(mk('div', 'ok', '✓ Refund of $' + rf.amount + ' sent to the customer.')); box.appendChild(btn('DONE', function () { close(); refreshList(); }, 'big')); return; }
+      var fee = Math.ceil(Number(rf.units) * 0.01) / 1e6;
+      box.appendChild(mk('div', '', 'Refund $' + rf.amount + ' to the customer. $' + (Number(rf.units) / 1e6 + fee).toFixed(2) + ' leaves your business wallet: the refund plus the 1% VyqilPay fee ($' + fee.toFixed(2) + '). The customer receives the full $' + rf.amount + '.'));
+      box.appendChild(mk('div', 'm', 'Open the refund in VyqilPay on a phone or computer where your business wallet (' + rf.from.slice(0, 6) + '…' + rf.from.slice(-4) + ') is connected, then approve it in that wallet.'));
+      var a = mk('a', 'big', 'OPEN REFUND IN VYQILPAY'); a.href = rf.link; a.target = '_blank'; a.rel = 'noopener'; a.style.cssText = 'display:block;text-align:center;margin-top:10px;padding:12px;border:1px solid var(--blue);border-radius:12px;color:inherit;text-decoration:none'; box.appendChild(a);
+      box.appendChild(mk('div', 'm', 'Or scan this with the phone that has your business wallet:')); if (window.qrcode) { var q = qrSvg(rf.link); q.style.maxWidth = '200px'; box.appendChild(q); }
+      var cp = mk('div', 'm', 'Copy refund link'); cp.style.cssText = 'text-decoration:underline;cursor:pointer'; cp.onclick = function () { try { navigator.clipboard.writeText(rf.link); cp.textContent = 'Copied'; } catch (e) {} }; box.appendChild(cp);
+      var st = mk('div', 'm', 'Waiting for the transfer to confirm…'); box.appendChild(st);
+      var tid = field(box, 'IF THIS DOES NOT UPDATE BY ITSELF: PASTE THE TRANSACTION ID', mk('input')); tid.autocapitalize = 'off'; var er = mk('div', 'err'); box.appendChild(er);
+      box.appendChild(btn('CONFIRM WITH TRANSACTION ID', function (b) { b.disabled = true; er.textContent = ''; api('/m/refund', { action: 'report', id: rf.id, signature: tid.value.trim() }).then(function (j) { show(j.refund); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'g'));
+      box.appendChild(btn('CANCEL THIS REFUND', function (b) { b.disabled = true; api('/m/refund', { action: 'cancel', id: rf.id }).then(close).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'g'));
+      timer = setInterval(function () { api('/m/refund', { action: 'list', requestId: r.id }).then(function (j) { var cur = (j.refunds || []).filter(function (x) { return x.id === rf.id; })[0]; if (cur && cur.status === 'sent') show(cur); else if (cur && cur.status === 'cancelled') close(); }).catch(function () {}); }, 4000);
+    }
+    api('/m/refund', { action: 'list', requestId: r.id }).then(function (j) { var open = (j.refunds || []).filter(function (x) { return x.status === 'open'; })[0]; if (open) show(open); else form(); }).catch(function () { form(); });
+  }
+  // ---- team: cashier < manager < owner ----
+  function tStaff(c) {
+    c.appendChild(mk('h2', '', 'Team'));
+    c.appendChild(mk('div', 'm', 'Cashier: takes payments and looks at them. Manager: everything a cashier does, plus refunds, statements, settings, and adding or promoting cashiers. Owner: everything, plus deleting the business account.'));
+    var list = mk('div'), er = mk('div', 'err'), ok = mk('div', 'ok'); c.appendChild(list);
+    function load() { api('/m/staff', { action: 'list' }).then(function (j) { list.textContent = ''; if (!j.staff.length) list.appendChild(mk('div', 'm', 'No staff yet. Add your first cashier below.'));
+      j.staff.forEach(function (x) { var row = mk('div', 'row'), l = mk('div'); l.appendChild(mk('div', '', (x.name || x.email))); l.appendChild(mk('div', 'm', x.email + (x.joined ? '' : ' · has not signed in yet'))); row.appendChild(l);
+        var rt = mk('div'); rt.appendChild(mk('span', 'pill ' + (x.role === 'manager' ? 'paid' : ''), x.role.toUpperCase()));
+        if (x.role === 'cashier') rt.appendChild(btn('MAKE MANAGER', function () { change(x.email, 'role', 'manager'); }, 'g'));
+        if (x.role === 'manager' && ROLE === 'owner') rt.appendChild(btn('MAKE CASHIER', function () { change(x.email, 'role', 'cashier'); }, 'g'));
+        if (x.role === 'cashier' || ROLE === 'owner') rt.appendChild(btn('REMOVE', function () { if (confirm('Remove ' + x.email + ' from your team?')) change(x.email, 'remove'); }, 'g'));
+        row.appendChild(rt); list.appendChild(row); }); }).catch(function (e) { list.textContent = e.message; }); }
+    function change(email, action, newRole) { er.textContent = ''; api('/m/staff', { action: action, email: email, newRole: newRole }).then(load).catch(function (e) { er.textContent = e.message; }); }
+    c.appendChild(mk('h2', '', 'Add a team member'));
+    var nm = field(c, 'NAME', mk('input')), em = field(c, 'THEIR EMAIL', mk('input')); em.type = 'email'; em.autocapitalize = 'off';
+    var rl = mk('select'); [['cashier', 'Cashier']].concat(ROLE === 'owner' ? [['manager', 'Manager']] : []).forEach(function (o) { var x = mk('option', '', o[1]); x.value = o[0]; rl.appendChild(x); }); field(c, 'ROLE', rl);
+    c.appendChild(er); c.appendChild(ok);
+    c.appendChild(btn('ADD TO MY TEAM', function (b) { b.disabled = true; er.textContent = ''; ok.textContent = ''; api('/m/staff', { action: 'add', email: em.value, name: nm.value, newRole: rl.value }).then(function () { ok.textContent = 'Added. Ask them to open ' + SITE + 'merchant.html and sign up (or sign in) with exactly this email. They will land in your business automatically.'; em.value = ''; nm.value = ''; b.disabled = false; load(); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'big'));
+    load();
+    if (ROLE === 'owner') {
+      c.appendChild(mk('h2', '', 'Delete this business account')); c.appendChild(mk('div', 'm', 'Cancels unpaid requests, removes your team, API keys and webhook, and frees the business username. Past sales stay on record and your money is not touched: it is in your own wallet. This cannot be undone.'));
+      var cf = field(c, 'TYPE YOUR BUSINESS USERNAME (' + M.handle + ') TO CONFIRM', mk('input')); cf.autocapitalize = 'off'; var de = mk('div', 'err'); c.appendChild(de);
+      c.appendChild(btn('DELETE THIS BUSINESS ACCOUNT', function (b) { b.disabled = true; de.textContent = ''; api('/m/delete', { confirm: cf.value }).then(function () { var u = auth.currentUser; return (u && u.delete ? u.delete() : Promise.resolve()).catch(function () {}); }).then(function () { return auth.signOut(); }).catch(function (e) { b.disabled = false; de.textContent = e.message; }); }, 'g'));
+    }
   }
   function tQr(c) {
     c.appendChild(mk('h2', '', 'Counter QR'));
@@ -283,7 +353,7 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
       }, 'g')); ko.appendChild(tr); }).catch(function (e) { ko.textContent = e.message; }); }));
   }
   function load() {
-    api('/m/me').then(function (j) { M = j.merchant; KEYS = j.keys || []; if (!M || !M.verified) setup(); else main(); }).catch(function (e) { app.textContent = ''; app.appendChild(mk('div', 'c err', e.message)); });
+    api('/m/me').then(function (j) { M = j.merchant; KEYS = j.keys || []; ROLE = j.role || 'owner'; if (!M || !M.verified) setup(); else main(); }).catch(function (e) { app.textContent = ''; app.appendChild(mk('div', 'c err', e.message)); });
   }
   var s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
   s.onload = function () { auth.onAuthStateChanged(function (u) { if (!u) { clearInterval(bgTimer); bgTimer = null; baselined = false; known = {}; LIST = []; if (WANT_SIGNUP) signUp(); else signIn(); } else if (!u.emailVerified) verifyWait(u); else load(); }); };
