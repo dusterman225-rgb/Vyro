@@ -2323,20 +2323,21 @@ if (securityBackButton) {
     const input = document.getElementById("favorites-input"), addBtn = document.getElementById("favorites-add-btn");
     function say(t, bad) { msgEl.textContent = t || ""; msgEl.style.color = bad ? "#ff6b6b" : ""; }
     async function load() {
+        const FAVBTN = "flex:none;width:auto;min-height:28px;padding:4px 10px;font-size:11px;border-radius:8px";
         let names = [];
         try { names = await VYROPayments.loadFavorites(); } catch (e) { say("Could not load your favorites. Please try again.", true); }
         listEl.innerHTML = "";
         names.forEach(function (name) {
             const row = document.createElement("div"); row.className = "request-row";
-            row.style.cssText = "display:flex;align-items:center;gap:8px;justify-content:space-between;padding:10px 0";
-            const label = document.createElement("div"); label.textContent = "@" + name; label.style.cssText = "font-weight:700;flex:1;word-break:break-all";
-            const send = document.createElement("button"); send.type = "button"; send.className = "primary-button request-btn"; send.textContent = "SEND";
+            row.style.cssText = "display:flex;align-items:center;gap:6px;justify-content:space-between;padding:8px 12px";
+            const label = document.createElement("div"); label.textContent = "@" + name; label.style.cssText = "font-weight:600;font-size:13px;flex:1;word-break:break-all";
+            const send = document.createElement("button"); send.type = "button"; send.className = "primary-button request-btn"; send.textContent = "SEND"; send.style.cssText = FAVBTN;
             send.addEventListener("click", function () {
                 showScreen(sendScreen);
                 const r = document.getElementById("send-recipient");
                 if (r) { r.value = name; r.dispatchEvent(new Event("input", { bubbles: true })); }
             });
-            const del = document.createElement("button"); del.type = "button"; del.className = "secondary-button request-btn"; del.textContent = "REMOVE";
+            const del = document.createElement("button"); del.type = "button"; del.className = "secondary-button request-btn"; del.textContent = "REMOVE"; del.style.cssText = FAVBTN;
             del.addEventListener("click", async function () {
                 del.disabled = true;
                 try { await VYROPayments.removeFavorite(name); say(""); } catch (e) { say(e.userFacing ? e.message : "Could not remove it.", true); }
