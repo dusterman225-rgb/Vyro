@@ -201,12 +201,25 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
       if (!/^[a-z0-9_]{3,20}$/.test(name)) { er2.textContent = 'Enter the customer\'s VyqilPay username (letters, numbers, underscores).'; return; }
       b.disabled = true; var db = firebase.firestore(), rq, sentTo = '';
       var tokenP = auth.currentUser.getIdToken(true);
-      tokenP.then(function () { return db.collection('usernames').doc(name).get(); }).then(function (d) { if (!d.exists || !d.data().uid) throw new Error('No VyqilPay user has the username ' + name + '. Check the spelling.'); return d.data().uid; })
+      tokenP.then(function () { return db.collection('usernames').doc(name).get(); }).then(function (d) { if (!d.exists || !d.data().uid) throw new Error('No VyqilPay user has the username ' + name + '. Check the spelling.'); return { uid: d.data().uid, wallet: d.data().walletAddress || '' }; })
+        .then(function (t) { return checkFunds(t.wallet, am2.value, name).then(function () { return t.uid; }); })
         .then(function (toUid) { sentTo = toUid; return api('/m/request', { amount: am2.value.replace(/[$,\s]/g, ''), invoice: iv2.value, note: nt2.value, expiresMin: 1440, customer: name }).then(function (j) { rq = j.request;
           return db.collection('bizInvites').add({ fromUid: auth.currentUser.uid, fromHandle: M.handle, fromName: M.name, toUid: toUid, toUsername: name, requestId: rq.id, usdCents: rq.usdCents != null ? rq.usdCents : Math.round(parseFloat(am2.value.replace(/[$,\s]/g, '')) * 100), note: String(nt2.value || '').slice(0, 140), invoice: String(iv2.value || '').slice(0, 30), status: 'Pending', createdAt: firebase.firestore.FieldValue.serverTimestamp() }); }); })
-        .then(function () { b.disabled = false; ok2.textContent = 'Sent to ' + name + ' (account ending ' + String(sentTo).slice(-6) + '). It shows in their VyqilPay Requests list. You will see it as PAID under Payments when they pay. It expires in 24 hours.'; am2.value = ''; iv2.value = ''; nt2.value = DEFAULT_NOTE; un.value = ''; })
+        .then(function () { b.disabled = false; ok2.textContent = 'Sent to ' + name + '. It shows in their VyqilPay Requests list. You will see it as PAID under Payments when they pay. It expires in 24 hours.'; am2.value = ''; iv2.value = ''; nt2.value = DEFAULT_NOTE; un.value = ''; })
         .catch(function (e) { b.disabled = false; er2.textContent = (e && e.message && !/permission/i.test(e.message)) ? e.message : 'The request could not be saved (' + ((e && e.code) || 'unknown') + '). If this keeps happening, the Firebase rules may not be published yet.'; });
     }, 'big'));
+  }
+  // Looks at the customer's USDC balance first. If it is lower than the amount, the request is declined and nothing is sent.
+  // (If the balance cannot be read, the request still goes out; the customer's own payment check protects them either way.)
+  function checkFunds(wallet, amountText, name) {
+    var cfg = ((window.VYRO_CONFIG || {}).solana) || {}, want = Math.round(parseFloat(String(amountText).replace(/[$,\s]/g, '')) * 100);
+    if (!wallet || !cfg.rpcUrl || !cfg.usdcMint || !(want > 0)) return Promise.resolve();
+    return fetch(cfg.rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner', params: [wallet, { mint: cfg.usdcMint }, { encoding: 'jsonParsed' }] }) })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || j.error || !j.result) return;
+        var have = 0n; (j.result.value || []).forEach(function (a) { try { have += BigInt(a.account.data.parsed.info.tokenAmount.amount); } catch (e) {} });
+        if (have < BigInt(want) * 10000n) throw new Error('Declined: not enough USD. ' + name + '\'s wallet does not have $' + (want / 100).toFixed(2) + '. Nothing was sent.');
+      }, function () {});
   }
   // search text for one payment: customer name, order, note, amount, wallet, cashier, date
   function matches(r, q) {
@@ -362,7 +375,7 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
     var nm = field(c, 'NAME', mk('input')), em = field(c, 'THEIR EMAIL', mk('input')); em.type = 'email'; em.autocapitalize = 'off';
     var rl = mk('select'); [['cashier', 'Cashier']].concat(ROLE === 'owner' ? [['manager', 'Manager']] : []).forEach(function (o) { var x = mk('option', '', o[1]); x.value = o[0]; rl.appendChild(x); }); field(c, 'ROLE', rl);
     c.appendChild(er); c.appendChild(ok);
-    c.appendChild(btn('ADD TO MY TEAM', function (b) { b.disabled = true; er.textContent = ''; ok.textContent = ''; api('/m/staff', { action: 'add', email: em.value, name: nm.value, newRole: rl.value }).then(function () { ok.textContent = 'Added. Ask them to open ' + SITE + 'merchant.html and sign up (or sign in) with exactly this email. They will land in your business automatically.'; em.value = ''; nm.value = ''; b.disabled = false; load(); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'big'));
+    c.appendChild(btn('ADD TO MY TEAM', function (b) { b.disabled = true; er.textContent = ''; ok.textContent = ''; api('/m/staff', { action: 'add', email: em.value, name: nm.value, newRole: rl.value }).then(function (j) { ok.textContent = j && j.already ? 'That email is already in your team list above. Nothing changed.' : 'Added. Ask them to open ' + SITE + 'merchant.html and sign up (or sign in) with exactly this email. They will land in your business automatically.'; em.value = ''; nm.value = ''; b.disabled = false; load(); }).catch(function (e) { b.disabled = false; er.textContent = e.message; }); }, 'big'));
     load();
     if (ROLE === 'owner') {
       c.appendChild(mk('h2', '', 'Delete this business account')); c.appendChild(mk('div', 'm', 'Cancels unpaid requests, removes your team, API keys and webhook, and frees the business username. Past sales stay on record and your money is not touched: it is in your own wallet. This cannot be undone.'));

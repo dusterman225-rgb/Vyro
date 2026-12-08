@@ -1555,9 +1555,14 @@ setTimeout(function(){window.vqBootDone();},12000);
         <h1>Favorites</h1>
         <p class="requests-empty" style="display:block">Save the usernames you send to most. Tap SEND to start a payment to one.</p>
 
-        <label for="favorites-input">ADD A FAVORITE</label>
-        <input id="favorites-input" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="username (no @)">
-        <div id="favorites-suggestions" class="suggestions" role="listbox"></div>
+        <div class="form-group">
+            <label for="favorites-input">Username</label>
+            <div class="input-wrapper">
+                <span class="input-prefix">@</span>
+                <input id="favorites-input" type="text" placeholder="username" autocomplete="off" autocapitalize="none" spellcheck="false">
+            </div>
+            <div id="favorites-suggestions" class="suggestions" role="listbox"></div>
+        </div>
         <button id="favorites-add-btn" class="primary-button" type="button">ADD FAVORITE</button>
         <p id="favorites-msg" class="requests-empty" style="display:block"></p>
 
