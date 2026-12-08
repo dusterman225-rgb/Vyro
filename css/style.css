@@ -1147,7 +1147,8 @@ button:active {
     font-weight: 500;
 }
 
-#send-recipient {
+#send-recipient,
+#favorites-input {
     padding-left: 38px;
 }
 
