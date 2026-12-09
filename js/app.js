@@ -2385,7 +2385,22 @@ if (securityBackButton) {
         if (mine !== loadId) return;
         reqBox.innerHTML = ""; payBox.innerHTML = "";
         reqs.forEach(function (r) { try { reqBox.appendChild(requestRow(r)); } catch (e) { /* skip */ } });
-        pays.forEach(function (t) { try { payBox.appendChild(buildTransactionRow(t)); } catch (e) { /* skip */ } });
+        let refs = {}; try { refs = await VYROPayments.loadBizRefunds(pays); } catch (e) { /* refund marks are optional */ }
+        if (mine !== loadId) return;
+        pays.forEach(function (t) {
+            try {
+                payBox.appendChild(buildTransactionRow(t));
+                const rf = refs[t.id];
+                if (rf) {
+                    const full = BigInt(rf.refunded) >= BigInt(Math.round(parseFloat(t.amount) * 1e6));
+                    const note = document.createElement("div");
+                    note.className = "transaction-row-subtitle";
+                    note.style.cssText = "margin:-4px 0 10px 12px;font-weight:700;color:#2e9e5b";
+                    note.textContent = "↩ " + (full ? "REFUNDED" : "PARTLY REFUNDED") + " $" + (Number(rf.refunded) / 1e6).toFixed(2) + " by " + (rf.businessName || "the business") + (rf.items && rf.items.length ? " · " + new Date(rf.items[rf.items.length - 1].at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+                    payBox.appendChild(note);
+                }
+            } catch (e) { /* skip */ }
+        });
         reqEmpty.style.display = reqs.length ? "none" : "block";
         try {
             const dg = document.getElementById("business-diag"), u = firebaseAuth.currentUser;

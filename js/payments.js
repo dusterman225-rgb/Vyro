@@ -528,6 +528,18 @@
     }
 
 
+    // ---------- refunds a business sent back for payments you made ----------
+    // Looks up your business payments (by transaction ID) in the merchant service and returns {id: {refunded, items, businessName}}.
+    async function loadBizRefunds(list) {
+        const base = String((window.VYRO_CONFIG || {}).merchantUrl || "https://vyqil-merchant.dusterman225.workers.dev").replace(/\/+$/, "");
+        const ids = (list || []).map(function (t) { return t.id; }).filter(function (x) { return /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(String(x || "")); }).slice(0, 20);
+        if (!ids.length) return {};
+        try {
+            const j = await (await fetch(base + "/m/refunds?sigs=" + encodeURIComponent(ids.join(",")))).json();
+            return (j && j.refunds) || {};
+        } catch (e) { return {}; }
+    }
+
     // ---------- live username search ----------
     // Partial match on the start of a username. Reads the name-only index, never the
     // directory itself, so verification words and addresses are not exposed by a search.
@@ -759,6 +771,6 @@
         setPendingPayment, getPendingPayment, clearPendingPayment,
         validatePayment, validateWallet, resolveRecipient,
         quote, submit, loadHistory, getBalances, explorerUrl,
-        searchUsernames, createRequest, loadRequests, respondToInvite, loadFavorites, addFavorite, removeFavorite, loadMessages, respondToRequest
+        searchUsernames, createRequest, loadRequests, respondToInvite, loadFavorites, addFavorite, removeFavorite, loadBizRefunds, loadMessages, respondToRequest
     };
 })();
