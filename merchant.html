@@ -37,7 +37,7 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
 (function () {
   var CFG = window.VYRO_CONFIG || {}, BASE = String(CFG.merchantUrl || '').replace(/\/+$/, ''), SITE = location.origin + location.pathname.replace(/[^\/]*$/, '');
   firebase.initializeApp({ apiKey: 'AIzaSyAt_KQ3RqV6JJOk6rS_7wDIQV2V7yg7bhg', authDomain: 'vyro-104df.firebaseapp.com', projectId: 'vyro-104df', appId: '1:842493262222:web:115d699a41f09cb7c74cdf' });
-  var auth = firebase.auth(), app = document.getElementById('app'), M = null, KEYS = [], tab = 'charge', counter = false, seen = {}, timer = null, curReq = null;
+  var auth = firebase.auth(), app = document.getElementById('app'), M = null, KEYS = [], tab = (function () { try { var t = sessionStorage.getItem('vq_tab'); return /^(charge|sent|received|qr|stmt|staff|wallet|connect)$/.test(t || '') ? t : 'charge'; } catch (e) { return 'charge'; } })(), AUTO_DONE = false, counter = false, seen = {}, timer = null, curReq = null;
   var ROLE = 'owner', refundBusy = false, DEFAULT_NOTE = 'Thank you for your business. Have a great day!', LIST = [], known = {}, baselined = false, bgTimer = null, onList = null, navRecv = null, PSEEN = {};
   function seenKey() { return 'vq_paidseen_' + (auth.currentUser ? auth.currentUser.uid : ''); }
   function loadSeen() { try { var v = localStorage.getItem(seenKey()); if (v) { PSEEN = JSON.parse(v) || {}; return true; } } catch (e) {} return false; }
@@ -157,6 +157,7 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
     app.textContent = ''; document.getElementById('sub').textContent = M.name + ' · ' + M.handle + ' · ' + ({ owner: 'Owner', manager: 'Manager', cashier: 'Cashier' }[ROLE] || '');
     var nav = mk('nav'); onList = null; navRecv = null; var tabs = counter ? [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received']] : (isBoss() ? [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received'], ['qr', 'Counter QR'], ['stmt', 'Statements'], ['staff', 'Team'], ['wallet', 'Wallet'], ['connect', 'Connect']] : [['charge', 'Charge'], ['sent', 'Payments Sent'], ['received', 'Payments Received'], ['qr', 'Counter QR']]);
     tabs.forEach(function (t) { var b = btn(t[1], function () { tab = t[0]; main(); }, tab === t[0] ? 'on' : 'g'); if (t[0] === 'received') navRecv = b; nav.appendChild(b); }); updateNav(); startBg(); app.appendChild(nav);
+    try { sessionStorage.setItem('vq_tab', tab); } catch (e) { /* optional */ }
     var c = mk('div', 'c'); app.appendChild(c); clearInterval(timer); refundBusy = false;
     if (!isBoss() && (tab === 'stmt' || tab === 'staff' || tab === 'connect' || tab === 'wallet')) tab = 'charge';
     ({ charge: tCharge, sent: tSent, received: tReceived, qr: tQr, stmt: tStmt, staff: tStaff, wallet: tWallet, connect: tConnect })[tab](c);
@@ -258,7 +259,9 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
         var wait = BigInt(r.refundWaiting || '0');
         if (wait > 0n) { var wm = mk('div', 'err', 'A refund of ' + usd(wait) + ' was started but NOT sent. No money has moved. Tap the button below to finish or cancel it.'); det.appendChild(wm); }
         var rem = BigInt(r.units) - BigInt(r.refunded || '0');
-        if (isBoss() && rem > 0n) { var rb = btn(wait > 0n ? 'FINISH OR CANCEL THE WAITING REFUND' : 'REFUND…', function () { rb.classList.add('hide'); refundPanel(r, det, rem); }, 'g'); rb.style.marginTop = '8px'; det.appendChild(rb); }
+        if (isBoss() && rem > 0n) { var rb = btn(wait > 0n ? 'FINISH OR CANCEL THE WAITING REFUND' : 'REFUND…', function () { rb.classList.add('hide'); refundPanel(r, det, rem); }, 'g'); rb.style.marginTop = '8px'; det.appendChild(rb);
+          // A refund was started but not finished (for example the page reloaded while you were in your wallet app): reopen it so one tap finishes it.
+          if (wait > 0n && !AUTO_DONE) { AUTO_DONE = true; det.classList.remove('hide'); rb.click(); } }
         wrap.appendChild(row); wrap.appendChild(det); list.appendChild(wrap); });
     }
     sq.oninput = function () { if (!refundBusy) draw(); }; onList = function () { if (!refundBusy) draw(); }; draw(); refreshList(); updateNav();
