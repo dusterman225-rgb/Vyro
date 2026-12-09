@@ -2337,13 +2337,19 @@ if (securityBackButton) {
                 const r = document.getElementById("send-recipient");
                 if (r) { r.value = name; r.dispatchEvent(new Event("input", { bubbles: true })); }
             });
+            const recv = document.createElement("button"); recv.type = "button"; recv.className = "primary-button request-btn"; recv.textContent = "RECEIVE"; recv.style.cssText = FAVBTN;
+            recv.addEventListener("click", function () {
+                showScreen(requestMoneyScreen);
+                const r = document.getElementById("request-username");
+                if (r) { r.value = name; r.dispatchEvent(new Event("input", { bubbles: true })); }
+            });
             const del = document.createElement("button"); del.type = "button"; del.className = "secondary-button request-btn"; del.textContent = "REMOVE"; del.style.cssText = FAVBTN;
             del.addEventListener("click", async function () {
                 del.disabled = true;
                 try { await VYROPayments.removeFavorite(name); say(""); } catch (e) { say(e.userFacing ? e.message : "Could not remove it.", true); }
                 load();
             });
-            row.appendChild(label); row.appendChild(send); row.appendChild(del); listEl.appendChild(row);
+            row.appendChild(label); row.appendChild(send); row.appendChild(recv); row.appendChild(del); listEl.appendChild(row);
         });
         emptyEl.style.display = names.length ? "none" : "block";
     }
