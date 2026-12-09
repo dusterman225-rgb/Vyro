@@ -255,8 +255,10 @@ nav button.new,.row.new{border:2px solid #4b9cd3!important;box-shadow:0 0 10px r
         if (r.payer) det.appendChild(mk('div', '', 'Customer wallet: ' + r.payer.slice(0, 6) + '…' + r.payer.slice(-6)));
         if (r.by) det.appendChild(mk('div', '', 'Rung up by: ' + r.by));
         if (BigInt(r.refunded || '0') > 0n) det.appendChild(mk('div', '', 'Refunded so far: ' + usd(r.refunded)));
+        var wait = BigInt(r.refundWaiting || '0');
+        if (wait > 0n) { var wm = mk('div', 'err', 'A refund of ' + usd(wait) + ' was started but NOT sent. No money has moved. Tap the button below to finish or cancel it.'); det.appendChild(wm); }
         var rem = BigInt(r.units) - BigInt(r.refunded || '0');
-        if (isBoss() && rem > 0n) { var rb = btn('REFUND…', function () { rb.classList.add('hide'); refundPanel(r, det, rem); }, 'g'); rb.style.marginTop = '8px'; det.appendChild(rb); }
+        if (isBoss() && rem > 0n) { var rb = btn(wait > 0n ? 'FINISH OR CANCEL THE WAITING REFUND' : 'REFUND…', function () { rb.classList.add('hide'); refundPanel(r, det, rem); }, 'g'); rb.style.marginTop = '8px'; det.appendChild(rb); }
         wrap.appendChild(row); wrap.appendChild(det); list.appendChild(wrap); });
     }
     sq.oninput = function () { if (!refundBusy) draw(); }; onList = function () { if (!refundBusy) draw(); }; draw(); refreshList(); updateNav();
